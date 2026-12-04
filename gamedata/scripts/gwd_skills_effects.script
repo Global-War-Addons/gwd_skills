@@ -1,0 +1,782 @@
+-- gwd_skills_effects - what the ranks of the skills DO in the game (the skills that need no engine change and the capstones).
+--
+-- Rules (spec of the addon, section "Compatibility with other systems"):
+--   * The modifiers of the actor are applied ONLY AS DELTAS: applied[stat] is what this addon has added now, the engine gets
+--     (new - applied). Another addon (gwd_body_health changes the run and the weight the same way) keeps its own delta,
+--     the deltas add up. An absolute set_actor_*(x) is never used.
+--   * applied is NOT saved: a spawn of the actor (load, level change) reads the fields from the ltx again, so it is
+--     cleared in actor_on_first_update (on_actor_spawn) and applied in full. on_unload / the option "off" take it back.
+--   * Events with a result get a MULTIPLIER of what came (flags.ret_value, s_hit.power), never a replacement: the factors
+--     of other subscribers stay.
+--   * A subscription / hook is put only while the rank that needs it is above 0 (the hit events are sent only when somebody
+--     listens: no cost when the skill is not used). Handlers do no ini reads: the factors are cached in refresh().
+--
+-- The skills of the engine (marksman, gunsmith, stealth): the multipliers of the actor are in gwd_skills_engine (their only
+-- owner); the Lua-only parts (head damage, weapon repair, witnesses of looting) are here as VALUES.
+-- Logs: utils.debug, lines start with [addon:gwd_skills].
+
+local TICK_MS = 250 -- the step of the periodic effects (hunger compensation, "second wind")
+
+local R = {} -- the ranks of the enabled addon: skill id -> rank (empty when the addon is off)
+local F = {} -- the factors (see VALUES), counted from R in refresh()
+local applied = {} -- stat -> what the addon has added now (never saved)
+local base = {} -- stat -> the base value of the ltx of the actor (run, sprint, jump)
+local next_tick_ms = 0
+local seats_applied = 0 -- the seats this addon has added to the squad limit now (see apply_seats)
+local own_faction = nil
+
+local function log(fmt, ...)
+  utils.debug("[addon:gwd_skills] effects: " .. fmt, ...)
+end
+
+local function sk(id, key, def)
+  return gwd_skills_xp.sk(id, key, def)
+end
+
+local function rk(id)
+  return R[id] or 0
+end
+
+local function perk(id, n)
+  return rk(id) >= n
+end
+
+-- A fraction is made a whole number so that the mean stays: 1.25 is 1 (75%) or 2 (25%)
+local function stochastic_round(v)
+  local fl = math.floor(v)
+  if math.random() < v - fl then
+    fl = fl + 1
+  end
+  return fl
+end
+
+local function engine_on()
+  return gwd_skills_engine.can_use()
+end
+
+-- The share a capstone adds to a value of a skill (0 without the capstone)
+local function cap(id, key, def)
+  return perk(id, 1) and sk(id, key, def) or 0
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- The values of the effects (the answer of api.value(effect_id)). Shares (0.08 = 8%) unless a note says it is absolute
+------------------------------------------------------------------------------------------------------------------------
+
+local VALUES = {
+  -- melee
+  melee_dmg = function()
+    local v = rk("melee") * sk("melee", "per_rank", 0.08)
+    if perk("strength", 5) then
+      v = v + sk("strength", "perk5_melee", 0.1)
+    end
+    return v
+  end,
+  melee_mutant = function()
+    return perk("melee", 5) and sk("melee", "perk5_mutant", 0.25) or 0
+  end,
+  melee_backstab = function() -- the extra share of the backstab (perk 3)
+    return perk("melee", 3) and (sk("melee", "perk3_mult", 1.5) - 1) or 0
+  end,
+  -- demolitions
+  explosion_dmg = function()
+    local v = rk("demolitions") * sk("demolitions", "per_rank", 0.06)
+    if perk("demolitions", 5) then
+      v = v + sk("demolitions", "perk5", 0.15)
+    end
+    return v
+  end,
+  explosion_self = function()
+    return rk("demolitions") * sk("demolitions", "self_per_rank", 0.08)
+  end,
+  explosion_cut = function()
+    return perk("demolitions", 3) and sk("demolitions", "perk3_cut", 0.3) or 0
+  end,
+  -- strength
+  carry_kg = function() -- absolute, kg
+    local v = rk("strength") * sk("strength", "kg_per_rank", 4)
+    if perk("strength", 3) then
+      v = v + sk("strength", "perk3_kg", 5)
+    end
+    return v
+  end,
+  -- endurance
+  power_restore = function() -- absolute (BoostPowerRestore)
+    return rk("endurance") * sk("endurance", "per_rank", 0.06) * sk("endurance", "base_rate", 0.005)
+  end,
+  -- athletics
+  run = function()
+    return rk("athletics") * sk("athletics", "run_per_rank", 0.02)
+  end,
+  sprint = function()
+    return rk("athletics") * sk("athletics", "sprint_per_rank", 0.03) + cap("ghost", "sprint", 0.05)
+  end,
+  jump = function()
+    return perk("athletics", 3) and sk("athletics", "perk3_jump", 0.1) or 0
+  end,
+  fall_cut = function()
+    return perk("athletics", 5) and sk("athletics", "perk5_fall", 0.5) or 0
+  end,
+  -- toughness
+  toughness = function()
+    return rk("toughness") * sk("toughness", "per_rank", 0.03)
+  end,
+  toughness_bleed = function() -- absolute (BoostBleedingRestore)
+    return perk("toughness", 3) and sk("toughness", "perk3_bleed", 0.00015) or 0
+  end,
+  -- survival
+  survival_hunger = function() -- the share of the hunger that is compensated
+    return rk("survival") * sk("survival", "hunger_per_rank", 0.06)
+  end,
+  survival_rad = function() -- absolute (BoostRadiationRestore)
+    return rk("survival") * sk("survival", "rad_per_rank", 0.00005)
+  end,
+  survival_loot = function() -- the chance of +1 mutant part
+    return perk("survival", 3) and sk("survival", "perk3_chance", 0.35) or 0
+  end,
+  survival_rad_cut = function()
+    return perk("survival", 5) and sk("survival", "perk5_rad", 0.25) or 0
+  end,
+  -- medic
+  medic_heal = function()
+    return rk("medic") * sk("medic", "per_rank", 0.08) + cap("surgeon", "heal", 0.25)
+  end,
+  medic_hp_restore = function() -- absolute (BoostHpRestore)
+    return perk("medic", 3) and sk("medic", "perk3_hp_restore", 0.0002) or 0
+  end,
+  medic_companions = function() -- HP of the companions around when a medkit is used
+    return perk("medic", 5) and sk("medic", "perk5_companion", 0.25) or 0
+  end,
+  -- sense
+  sense_degrade = function()
+    return rk("sense") * sk("sense", "degrade_per_rank", 0.08)
+  end,
+  sense_anomaly = function()
+    return rk("sense") * sk("sense", "anomaly_per_rank", 0.03)
+  end,
+  sense_find = function()
+    return perk("sense", 3) and sk("sense", "perk3_chance", 0.2) or 0
+  end,
+  sense_sniff = function()
+    return perk("sense", 5) and sk("sense", "perk5_chance", 0.3) or 0
+  end,
+  -- mechanic
+  mechanic_repair = function() -- the extra condition after a repair (perks 3 / 5 multiply it)
+    local v = rk("mechanic") * sk("mechanic", "repair_per_rank", 0.04)
+    if perk("mechanic", 5) then
+      v = v * sk("mechanic", "perk5_repair_mult", 2)
+    elseif perk("mechanic", 3) then
+      v = v * sk("mechanic", "perk3_repair_mult", 1.5)
+    end
+    return v + cap("jack", "repair", 0.05)
+  end,
+  -- trade
+  trade_buy = function()
+    return rk("trade") * sk("trade", "buy_per_rank", 0.02) + cap("jack", "buy", 0.03)
+  end,
+  trade_sell = function()
+    return rk("trade") * sk("trade", "sell_per_rank", 0.03) + cap("jack", "sell", 0.03)
+  end,
+  trade_patches = function() -- more money for faction patches (read by gwd_patches)
+    return perk("trade", 3) and sk("trade", "perk3_patches", 0.15) or 0
+  end,
+  trade_own_trader = function()
+    return perk("trade", 5) and sk("trade", "perk5_own_trader", 0.1) or 0
+  end,
+  -- leadership
+  leader_companion = function()
+    return rk("leadership") * sk("leadership", "per_rank", 0.03) + cap("commander", "companion", 0.1)
+  end,
+  leader_seats = function() -- absolute, seats
+    local v = cap("commander", "seats", 1)
+    if perk("leadership", 3) then
+      v = v + sk("leadership", "perk3_seats", 1)
+    end
+    if perk("leadership", 5) then
+      v = v + sk("leadership", "perk5_seats", 1)
+    end
+    return v
+  end,
+  -- diplomacy
+  diplomacy_up = function()
+    return rk("diplomacy") * sk("diplomacy", "up_per_rank", 0.05)
+  end,
+  diplomacy_down = function()
+    return rk("diplomacy") * sk("diplomacy", "down_per_rank", 0.05)
+  end,
+  diplomacy_recruit = function() -- the share added to the chance to recruit a prisoner (read by gwd_prisoners)
+    return perk("diplomacy", 3) and sk("diplomacy", "perk3_recruit", 0.1) or 0
+  end,
+  diplomacy_lootfine = function() -- the share of the fine of looting that is taken off (read by gwd_loot_claim)
+    return perk("diplomacy", 5) and sk("diplomacy", "perk5_lootfine", 0.5) or 0
+  end,
+  -- The queue 2 (engine): the values are 0 on a game build without the export of the actor factors
+  marksman_head = function() -- the extra share of firearm damage to the head (perk 5)
+    return engine_on() and perk("marksman", 5) and sk("marksman", "perk5_head", 0.15) or 0
+  end,
+  gunsmith_repair = function() -- the share of the base gain of a weapon repair that is added (perk 3)
+    return engine_on() and perk("gunsmith", 3) and sk("gunsmith", "perk3_repair", 0.1) or 0
+  end,
+  stealth_witness = function() -- the share the witnesses of looting see nearer (perk 5, read by gwd_loot_claim)
+    return engine_on() and perk("stealth", 5) and sk("stealth", "perk5_witness", 0.5) or 0
+  end,
+  -- Capstones (one step each); the others add to the values above
+  veteran_fire = function() -- the extra share of the firearm damage of the player
+    return perk("veteran", 1) and sk("veteran", "fire_dmg", 0.1) or 0
+  end,
+  veteran_cut = function() -- the share of the incoming damage taken off at a low health
+    return perk("veteran", 1) and sk("veteran", "low_hp_cut", 0.25) or 0
+  end,
+  ghost_unseen = function() -- the extra share of a knife hit on a target that does not see the player
+    return perk("ghost", 1) and sk("ghost", "unseen_melee", 1) or 0
+  end,
+  surgeon_bleed = function() -- the share of the bleeding a medical item heals
+    return perk("surgeon", 1) and sk("surgeon", "stop_bleed", 1) or 0
+  end,
+}
+
+local function refresh_ranks()
+  R = {}
+  if not gwd_skills_xp.enabled() then
+    return
+  end
+  local d = gwd_skills_xp.data()
+  if not d then
+    return
+  end
+  for id, r in pairs(d.skills) do
+    if type(r) == "number" and r > 0 then
+      R[id] = r
+    end
+  end
+end
+
+local function recompute()
+  F = {}
+  for id, fn in pairs(VALUES) do
+    F[id] = fn()
+  end
+end
+
+-- The value of an effect for the API (0 when the addon is off or the id is unknown)
+function value(effect_id)
+  local fn = VALUES[effect_id]
+  if not fn or not gwd_skills_xp.enabled() then
+    return 0
+  end
+  refresh_ranks()
+  return fn()
+end
+
+-- Effect ids (for the API users / the docs)
+function effect_ids()
+  local t = {}
+  for id in pairs(VALUES) do
+    t[#t + 1] = id
+  end
+  table.sort(t)
+  return t
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Deltas of the modifiers of the actor
+------------------------------------------------------------------------------------------------------------------------
+
+-- Sends (new - old) to the engine and remembers new
+local function set_stat(stat, new, apply_fn)
+  local old = applied[stat] or 0
+  if math.abs(new - old) > 1e-9 then
+    apply_fn(new - old)
+  end
+  applied[stat] = new
+end
+
+-- run / sprint / jump: the add is a share of the BASE value. The base is read from the ltx of the actor (run_coef,
+-- sprint_koef, jump_speed of the actor section: the same keys the engine reads in CActor::Load), NOT from the live value:
+-- gwd_body_health lowers the live value with its own delta, and a share of the lowered value would be wrong
+local function move_stat(stat, share, getter, setter, ltx_key)
+  local target = 0
+  local old = applied[stat] or 0
+  if share > 0 or old ~= 0 then
+    if base[stat] == nil then
+      local ini = system_ini()
+      local sec = db.actor and db.actor:section()
+      if sec and ini:section_exist(sec) and ini:line_exist(sec, ltx_key) then
+        base[stat] = ini:r_float_ex(sec, ltx_key, 0)
+      else
+        base[stat] = getter() - old -- no such line: the live value (better than nothing)
+      end
+    end
+    target = base[stat] * share
+  end
+  set_stat(stat, target, function(d)
+    setter(getter() + d)
+  end)
+  if target == 0 then
+    base[stat] = nil
+  end
+end
+
+-- The seats of the squad (the variable axr_companions.max_actor_squad_size of the base module, not a field of the actor).
+-- It lives for the whole Lua state (a level change does not reset it), so seats_applied is NOT cleared on a spawn.
+-- When gwd_companion_extended manages the size (its option is above 0, or it still holds its own value), this addon writes
+-- NOTHING: that addon adds value("leader_seats") to its own number (gwd_companion_extended_squad_size.apply)
+local CE_ID = "gwd_companion_extended"
+local CE_SIZE_OPTION = "gwd_companion_extended:gwd_ce_squad_size"
+
+local function ce_manages_size()
+  if not addons.is_loaded(CE_ID) then
+    return false
+  end
+  local v = tonumber(addons.options.get(CE_SIZE_OPTION))
+  if v and v > 0 then
+    return true
+  end
+  return gwd_companion_extended_squad_size ~= nil and gwd_companion_extended_squad_size.is_active() == true
+end
+
+function apply_seats()
+  local want = 0
+  if not ce_manages_size() then
+    want = F.leader_seats or 0
+  end
+  if want ~= seats_applied and axr_companions then
+    axr_companions.max_actor_squad_size = (axr_companions.max_actor_squad_size or 0) + want - seats_applied
+    seats_applied = want
+  end
+end
+
+local function apply_deltas()
+  local a = db.actor
+  if not a then
+    return
+  end
+  local ca = a:cast_Actor()
+  local cond = ca and ca:conditions() or nil
+  if cond then
+    set_stat("weight", F.carry_kg or 0, function(d)
+      cond:BoostMaxWeight(d)
+    end)
+    set_stat("power_restore", F.power_restore or 0, function(d)
+      cond:BoostPowerRestore(d)
+    end)
+    set_stat("hp_restore", F.medic_hp_restore or 0, function(d)
+      cond:BoostHpRestore(d)
+    end)
+    set_stat("rad_restore", F.survival_rad or 0, function(d)
+      cond:BoostRadiationRestore(d)
+    end)
+    set_stat("bleed_restore", F.toughness_bleed or 0, function(d)
+      cond:BoostBleedingRestore(d)
+    end)
+  end
+  move_stat("run", F.run or 0, function()
+    return a:get_actor_run_coef()
+  end, function(v)
+    a:set_actor_run_coef(v)
+  end, "run_coef")
+  move_stat("sprint", F.sprint or 0, function()
+    return a:get_actor_sprint_koef()
+  end, function(v)
+    a:set_actor_sprint_koef(v)
+  end, "sprint_koef")
+  move_stat("jump", F.jump or 0, function()
+    return a:get_actor_jump_speed()
+  end, function(v)
+    a:set_actor_jump_speed(v)
+  end, "jump_speed")
+  apply_seats()
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Hits (the events with a result)
+------------------------------------------------------------------------------------------------------------------------
+
+-- Does the actor hit with a knife now (a melee hit: not a shot, not an explosion). The knives of GW are the class
+-- WP_KNIFE = clsid.wpn_knife_s (class_registrator); clsid.wpn_knife is the multiplayer W_KNIFE, kept for the old ones
+local function actor_melee_hit(hit_type)
+  if hit_type == hit.fire_wound or hit_type == hit.explosion then
+    return false
+  end
+  local item = db.actor and db.actor:active_item()
+  if item == nil then
+    return false
+  end
+  local c = item:clsid()
+  return c == clsid.wpn_knife_s or c == clsid.wpn_knife
+end
+
+-- Is the bone of a hit a head bone of the victim: bone is the id of the engine (-1 - no bone), the names are [skill_marksman]
+-- head_bones; an id of a name is read from the victim (no ini read: the list is cached by cfg_list)
+local function is_head_bone(npc, bone)
+  if type(bone) ~= "number" or bone < 0 or not npc.get_bone_id then
+    return false
+  end
+  for _, name in ipairs(gwd_skills_xp.cfg_list("skill_marksman", "head_bones")) do
+    if npc:get_bone_id(name) == bone then
+      return true
+    end
+  end
+  return false
+end
+
+-- npc_on_before_hit / monster_on_before_hit: flags.ret_value is the current power of the hit
+local function handle_hit(npc, dir, who, bone, hit_type, flags, is_monster)
+  if not flags or type(flags.ret_value) ~= "number" or not npc then
+    return
+  end
+  local actor = db.actor
+  if not actor then
+    return
+  end
+  local f = 1
+  if who and who:id() == actor:id() then
+    -- Marksman perk 5 "Sniper": a firearm shot in the head hits harder (the bone is an id; the head bones are in the ltx)
+    if hit_type == hit.fire_wound and (F.marksman_head or 0) > 0 and is_head_bone(npc, bone) then
+      f = f * (1 + F.marksman_head)
+    end
+    -- Capstone "Veteran": every firearm hit of the player
+    if hit_type == hit.fire_wound and (F.veteran_fire or 0) > 0 then
+      f = f * (1 + F.veteran_fire)
+    end
+    if hit_type == hit.explosion then
+      f = f * (1 + (F.explosion_dmg or 0))
+    elseif (F.melee_dmg or 0) > 0 and actor_melee_hit(hit_type) then
+      local m = F.melee_dmg
+      if is_monster then
+        m = m + (F.melee_mutant or 0)
+      end
+      f = f * (1 + m)
+      -- Backstab (perk 3): the hit goes the way the target looks
+      if (F.melee_backstab or 0) > 0 and dir and npc.direction then
+        local look = npc:direction()
+        if look and dir:dotproduct(look) > sk("melee", "perk3_dot", 0.5) then
+          f = f * (1 + F.melee_backstab)
+        end
+      end
+      -- Capstone "Ghost": the target does not see the player
+      if (F.ghost_unseen or 0) > 0 and npc.see and not npc:see(actor) then
+        f = f * (1 + F.ghost_unseen)
+      end
+    end
+  end
+  -- Leadership: the companions of the player take less damage from anybody
+  if not is_monster and (F.leader_companion or 0) > 0 and axr_companions.is_companion_id(npc:id()) then
+    f = f * (1 - F.leader_companion)
+  end
+  if f ~= 1 then
+    flags.ret_value = flags.ret_value * f
+  end
+end
+
+local function on_npc_hit(npc, power, dir, who, bone, hit_type, impulse, flags)
+  handle_hit(npc, dir, who, bone, hit_type, flags, false)
+end
+
+local function on_monster_hit(npc, power, dir, who, bone, hit_type, impulse, flags)
+  handle_hit(npc, dir, who, bone, hit_type, flags, true)
+end
+
+-- actor_on_before_hit(s_hit): the Lua hit: s_hit.power is changed, the engine takes it back
+local function on_actor_hit(s_hit)
+  local p = s_hit and s_hit.power
+  if not p or p <= 0 then
+    return
+  end
+  local actor = db.actor
+  if not actor then
+    return
+  end
+  local t = s_hit.type
+  local dr = s_hit.draftsman
+  local own = dr ~= nil and dr:id() == actor:id()
+  local f = 1
+  if t == hit.explosion then
+    if own then
+      f = f * (1 - (F.explosion_self or 0))
+    end
+    f = f * (1 - (F.explosion_cut or 0))
+  elseif t == hit.radiation then
+    f = f * (1 - (F.survival_rad_cut or 0))
+  end
+  if t == hit.fire_wound or t == hit.wound or t == hit.strike then
+    f = f * (1 - (F.toughness or 0))
+    -- A fall is a strike without an enemy (the draftsman is nobody or the actor himself): to be checked in the log
+    if t == hit.strike and (F.fall_cut or 0) > 0 and (dr == nil or own) then
+      f = f * (1 - F.fall_cut)
+    end
+  elseif t == hit.burn or t == hit.shock or t == hit.chemical_burn then
+    -- Anomalies: the source is not a stalker, not a monster and not the actor
+    if (F.sense_anomaly or 0) > 0 and (dr == nil or not (own or IsStalker(dr) or IsMonster(dr))) then
+      f = f * (1 - F.sense_anomaly)
+    end
+  end
+  -- Capstone "Veteran": a low health cuts the incoming damage
+  if (F.veteran_cut or 0) > 0 and actor.health < sk("veteran", "low_hp", 0.3) then
+    f = f * (1 - F.veteran_cut)
+  end
+  -- Toughness perk 5: a strong hit is cut by chance
+  if perk("toughness", 5) and p * f > sk("toughness", "perk5_threshold", 0.5) and
+    math.random() < sk("toughness", "perk5_chance", 0.15) then
+    f = f * sk("toughness", "perk5_mult", 0.5)
+  end
+  if f ~= 1 then
+    s_hit.power = p * f
+  end
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Trade: the price with the share of the skill (the cache F, no ini reads)
+------------------------------------------------------------------------------------------------------------------------
+
+local function on_item_price(item, partner, actor_buys, price, flags)
+  if not (partner and flags) or type(flags.ret_value) ~= "number" then
+    return
+  end
+  local f
+  if actor_buys then
+    f = 1 - (F.trade_buy or 0)
+    local own = F.trade_own_trader or 0
+    if own > 0 and own_faction and partner:character_community() == own_faction then
+      f = f * (1 - own)
+    end
+  else
+    f = 1 + (F.trade_sell or 0)
+  end
+  if f ~= 1 then
+    flags.ret_value = math.floor(flags.ret_value * f)
+  end
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Medic: an extra heal of a used medical item, the companions around (perk 5)
+------------------------------------------------------------------------------------------------------------------------
+
+local function heal_companions(amount)
+  local pos = db.actor:position()
+  local radius = sk("medic", "perk5_radius", 10)
+  for _, squad in pairs(axr_companions.companion_squads) do
+    if squad and squad.squad_members then
+      for member in squad:squad_members() do
+        local o = level.object_by_id(member.id)
+        if o and o:alive() and o:position():distance_to(pos) <= radius then
+          o.health = math.min(1, o.health + amount)
+        end
+      end
+    end
+  end
+end
+
+local function on_item_use(obj, section)
+  local actor = db.actor
+  if not actor then
+    return
+  end
+  local sec = section or (obj and obj:section())
+  if not sec then
+    return
+  end
+  local heal = gwd_skills_xp.cfg_num("medic_items", sec, 0)
+  if heal <= 0 then
+    return
+  end
+  local k = F.medic_heal or 0
+  if k > 0 then
+    actor.health = math.min(1, actor.health + heal * k)
+  end
+  local comp = F.medic_companions or 0
+  if comp > 0 then
+    heal_companions(comp)
+  end
+  -- Capstone "Field surgeon": the bleeding stops (the setter of the engine heals this share of the wounds)
+  if (F.surgeon_bleed or 0) > 0 then
+    actor.bleeding = F.surgeon_bleed
+  end
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Periodic effects (one callback, a step of TICK_MS): hunger compensation, "second wind"
+------------------------------------------------------------------------------------------------------------------------
+
+local function on_update()
+  local tg = time_global()
+  if tg < next_tick_ms then
+    return
+  end
+  next_tick_ms = tg + TICK_MS
+  apply_seats()
+  gwd_skills_engine.tick() -- the stance (crouch) of the player: the engine factors change with it
+  local a = db.actor
+  if not a or not a:alive() then
+    return
+  end
+  local dt = gwd_skills_xp.tick_seconds()
+  if dt > 0 and (F.survival_hunger or 0) > 0 and a.satiety < 1 then
+    -- The base hunger speed per game second x the share x the game seconds since the last step
+    a.satiety = math.min(1, a.satiety + sk("survival", "hunger_base", 0.000027) * F.survival_hunger * dt)
+  end
+  if perk("endurance", 3) and a.power < sk("endurance", "perk3_below", 0.1) then
+    local d = gwd_skills_xp.data()
+    local now = game.get_game_time()
+    local cd = d and d.perk_cd.second_wind
+    local ready = cd == nil or now:diffSec(utils.CTime_from_table(cd)) >= sk("endurance", "perk3_cd_min", 5) * 60
+    if d and ready then
+      a.power = math.min(1, a.power + sk("endurance", "perk3_gain", 0.3))
+      d.perk_cd.second_wind = utils.CTime_to_table(now)
+      log("second wind")
+    end
+  end
+end
+
+-- A kill of the player (called by the sources): "Adrenaline" - the stamina is full again
+function on_actor_kill()
+  if perk("endurance", 5) and db.actor then
+    db.actor.power = 1
+  end
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Loot of a mutant: +1 part by chance (survival perk 3). The table t is the one of itms_manager.loot_mutant
+------------------------------------------------------------------------------------------------------------------------
+
+local function on_loot_mutant(result, obj, cls, t, npc)
+  -- A corpse searched by an NPC (xr_corpse_detection passes npc) is not the actor's loot
+  if npc ~= nil then
+    return
+  end
+  local chance = F.survival_loot or 0
+  if chance <= 0 or type(t) ~= "table" or not db.actor or math.random() >= chance then
+    return
+  end
+  local secs = {}
+  for sec, info in pairs(t) do
+    if type(sec) == "string" and type(info) == "table" then
+      secs[#secs + 1] = sec
+    end
+  end
+  if #secs == 0 then
+    return
+  end
+  table.sort(secs)
+  local sec = secs[math.random(#secs)]
+  local pos = npc and npc:position() or db.actor:position()
+  local se = alife():create(sec, pos, 0, 0, npc and npc:id() or 0)
+  if se then
+    local info = t[sec]
+    info.count = (info.count or 0) + 1
+    info[info.count] = se.id
+    log("extra part %s", sec)
+    gwd_skills_xp.notify("st_gwd_skills_loot_extra")
+  end
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Hooks of the base functions
+------------------------------------------------------------------------------------------------------------------------
+
+-- (The discount on the upgrades at a mechanic was dropped: the base never calls inventory_upgrades.mech_discount, so a hook
+-- there did nothing. Mechanic perks 3 and 5 now strengthen the repair bonus instead.)
+
+-- Sense: the artefacts degrade slower (the extension point of artefact_degradation.degrade_factor)
+local function hook_degrade_factor(result, arte)
+  local k = F.sense_degrade or 0
+  if k > 0 and type(result) == "number" then
+    return result * (1 - k)
+  end
+  return nil
+end
+
+-- Diplomacy: the goodwill of a faction to the player grows faster and falls slower
+local function hook_goodwill(next, faction, obj_id, delta)
+  if db.actor and obj_id == db.actor:id() and type(delta) == "number" then
+    if delta > 0 then
+      delta = stochastic_round(delta * (1 + (F.diplomacy_up or 0)))
+    elseif delta < 0 then
+      delta = stochastic_round(delta * (1 - (F.diplomacy_down or 0)))
+    end
+  end
+  return next(faction, obj_id, delta)
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Put / take back the subscriptions by the ranks
+------------------------------------------------------------------------------------------------------------------------
+
+local function sync_wiring()
+  local on = gwd_skills_xp.enabled()
+  local wire_cb, wire_hook = gwd_skills_xp.wire_cb, gwd_skills_xp.wire_hook
+  local function pos(id)
+    return (F[id] or 0) > 0
+  end
+
+  local need_npc = on and (pos("melee_dmg") or pos("explosion_dmg") or pos("leader_companion") or pos("marksman_head") or
+    pos("veteran_fire") or pos("ghost_unseen"))
+  local need_monster = on and (pos("melee_dmg") or pos("explosion_dmg") or pos("marksman_head") or pos("veteran_fire") or
+    pos("ghost_unseen"))
+  local need_actor = on and (pos("toughness") or perk("toughness", 5) or pos("explosion_self") or pos("explosion_cut") or
+    pos("fall_cut") or pos("sense_anomaly") or pos("survival_rad_cut") or pos("veteran_cut"))
+  local need_trade = on and (pos("trade_buy") or pos("trade_sell")) and
+    (addons.has_engine_event == nil or addons.has_engine_event("trade_on_item_price"))
+  wire_cb("npc_on_before_hit", on_npc_hit, need_npc)
+  wire_cb("monster_on_before_hit", on_monster_hit, need_monster)
+  wire_cb("actor_on_before_hit", on_actor_hit, need_actor)
+  wire_cb("trade_on_item_price", on_item_price, need_trade)
+  wire_cb("actor_on_item_use", on_item_use, on and (pos("medic_heal") or pos("medic_companions") or pos("surgeon_bleed")))
+  -- The tick also keeps the seats of the squad in line with the companion addon (see apply_seats)
+  wire_cb("actor_on_update", on_update, on and (pos("survival_hunger") or perk("endurance", 3) or pos("leader_seats") or
+    seats_applied ~= 0 or gwd_skills_engine.needs_tick()))
+
+  wire_hook("loot_mutant", "after", "itms_manager.loot_mutant", on_loot_mutant, on and pos("survival_loot"))
+  wire_hook("degrade_factor", "after", "artefact_degradation.degrade_factor", hook_degrade_factor,
+    on and pos("sense_degrade"))
+  wire_hook("goodwill", "around", "game_relations.change_factions_community_num", hook_goodwill,
+    on and (pos("diplomacy_up") or pos("diplomacy_down")))
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Entry points
+------------------------------------------------------------------------------------------------------------------------
+
+-- Applies the ranks now: the factors, the deltas on the actor, the subscriptions
+function refresh()
+  refresh_ranks()
+  recompute()
+  if db.actor then
+    own_faction = utils.actor_base_faction()
+  end
+  apply_deltas()
+  -- The multipliers of the engine (marksman, gunsmith, stealth): absolute values by all the ranks
+  gwd_skills_engine.refresh()
+  sync_wiring()
+end
+
+-- actor_on_first_update (a load, a level change): the fields are from the ltx again - nothing of ours is in them
+function on_actor_spawn()
+  applied = {}
+  base = {}
+  next_tick_ms = 0
+  gwd_skills_xp.reset_tick()
+  -- The engine has reset its factors to 1 on this spawn: the engine module forgets what it has sent
+  gwd_skills_engine.on_actor_spawn()
+  refresh()
+  log("actor spawn: applied in full")
+end
+
+-- actor_on_net_destroy: the actor is gone with its fields: forget what was added (nothing to take back)
+function on_actor_gone()
+  applied = {}
+  base = {}
+  gwd_skills_engine.on_actor_gone()
+end
+
+-- on_unload / addon_reload: take the deltas back (the subscriptions are taken by gwd_skills_xp.wire_clear)
+function shutdown()
+  R = {}
+  recompute()
+  apply_deltas()
+  -- The six factors of the engine go back to 1 (the engine module is their only owner)
+  gwd_skills_engine.shutdown()
+  applied = {}
+  base = {}
+  next_tick_ms = 0
+end

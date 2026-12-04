@@ -1,0 +1,390 @@
+; Config of the gwd_skills addon: the levels of the player, the skill tree, the sources of experience, the reset.
+; UTF-8 without BOM, LF. Comments - from ";" to the end of the line (do not write "//").
+; Balance changes of a player or of another addon: a DLTX patch mod_gwd_skills_<name>.ltx, example:
+;   [skill_strength] kg_per_rank = 2
+; Every value here is read when it is used (the ini is cached): the values are for tuning, the formulas are in the scripts.
+
+; --- Levels. The level of the player is NOT the character_rank of the base (decision 11 of the spec).
+; xp to the next level = xp_base * L ^ xp_exp (L - the current level). Points of a level: points_per_level, +bonus_points
+; on every bonus_points_every-th level (the last level gives no bonus: 1 -> 50 = 49 + 4 = 53 points).
+[levels]
+max                                                                   = 50
+xp_base                                                               = 100
+xp_exp                                                                = 1.5
+points_per_level                                                      = 1
+bonus_points_every                                                    = 10
+bonus_points                                                          = 1
+
+; --- Ranks of a skill: 5 steps; the perk 3 opens with the rank 3, the perk 5 with the rank 5.
+; rank_cost - points for the step N; rank_min_level - the least level of the player for the step N.
+[ranks]
+max                                                                   = 5
+rank_cost                                                             = 1,1,1,2,2
+rank_min_level                                                        = 1,1,10,15,25
+
+; --- Reset of the skills (only at the leader of the own faction, for money; no leader - no reset)
+; price = (price_base + price_per_level * level) * price_growth ^ (resets done)
+[reset]
+price_base                                                            = 20000
+price_per_level                                                       = 2000
+price_growth                                                          = 1.25
+
+; --- Groups of the window (the branches of the tree, left to right) and the skills of a group.
+; The tree (keys of a [skill_<id>]): tier - the row (1 top .. 3), slot - the place in the row of the branch (1 left,
+; 2 right, 0 middle), requires = id:rank, ... - the ranks of other skills needed before the first point (any branch).
+; A capstone (capstone = true) is one step: max_rank, cost and min_level override [ranks] for it.
+[groups]
+list                                                                  = combat, body, survival, craft, social
+
+[group_combat]
+skills                                                                = marksman, melee, demolitions, gunsmith, veteran
+
+[group_body]
+skills                                                                = strength, endurance, toughness, athletics, ghost
+
+[group_survival]
+skills                                                                = survival, medic, sense, surgeon
+
+[group_craft]
+skills                                                                = mechanic, trade, jack
+
+[group_social]
+skills                                                                = diplomacy, stealth, leadership, commander
+
+; --- Skills. engine = true: needs the new engine (actor factors); in the first queue they cannot be bought.
+; per-rank values are per ONE step (the total is x5); fractions are shares (0.08 = 8%).
+
+; (queue 2, engine) dispersion, recoil (multipliers of the actor: < 1 = better); the perks: crouch dispersion, head shots
+[skill_marksman]
+tier                                                                  = 1
+slot                                                                  = 1
+engine                                                                = true
+disp_per_rank                                                         = 0.04   ; less dispersion per step (dispersion = 1 - rank * this)
+recoil_per_rank                                                       = 0.03   ; less camera recoil per step (recoil = 1 - rank * this)
+perk3_crouch                                                          = 0.10   ; perk 3 "Steady hand": crouching, dispersion is lower by this share more
+perk5_head                                                            = 0.15   ; perk 5 "Sniper": firearm damage to the head +this share
+; the names of the bones that count as a head (stalkers and mutants), a comma list
+head_bones                                                            = bip01_head, eyelid_1, eye_left, eye_right, jaw_1
+
+[skill_melee]
+tier                                                                  = 1
+slot                                                                  = 2
+per_rank                                                              = 0.08   ; knife damage per step
+perk3_mult                                                            = 1.5    ; perk 3 "Backstab": the damage multiplier ...
+perk3_dot                                                             = 0.5    ; ... when dot(hit direction, look direction of the target) is above this
+perk5_mutant                                                          = 0.25   ; perk 5 "Hunter": extra knife damage to mutants
+
+[skill_demolitions]
+tier                                                                  = 2
+slot                                                                  = 1
+requires                                                              = marksman:2
+per_rank                                                              = 0.06   ; the explosion damage of the player to others
+self_per_rank                                                         = 0.08   ; less damage to the player from his own explosion
+perk3_cut                                                             = 0.30   ; perk 3: less damage from any explosion
+perk5                                                                 = 0.15   ; perk 5 "Sapper": more explosion damage of the player
+
+; (queue 2, engine) reload speed, draw speed (> 1 = faster); perk 3: weapon repair kits; perk 5: reload even faster
+[skill_gunsmith]
+tier                                                                  = 2
+slot                                                                  = 2
+requires                                                              = marksman:2, mechanic:1
+engine                                                                = true
+reload_per_rank                                                       = 0.05   ; reload speed per step (reload_speed = 1 + rank * this)
+draw_per_rank                                                         = 0.06   ; speed of taking a weapon out / putting it away per step (draw_speed = 1 + rank * this)
+perk3_repair                                                          = 0.10   ; perk 3: a weapon repair kit adds this share of the gain of the base repair
+perk5_reload                                                          = 0.20   ; perk 5 "Weapon mechanic": reload speed is multiplied by (1 + this) on top of the steps
+
+[skill_strength]
+tier                                                                  = 1
+slot                                                                  = 1
+kg_per_rank                                                           = 4      ; kg of the carry weight and of the walk weight per step
+perk3_kg                                                              = 5
+perk5_melee                                                           = 0.10   ; perk 5: melee damage (adds to the melee skill)
+
+[skill_endurance]
+tier                                                                  = 1
+slot                                                                  = 2
+base_rate                                                             = 0.005 ; satiety_power_v of configs\creatures\actor.ltx (the stamina regeneration of the base)
+per_rank                                                              = 0.06  ; share of base_rate added per step (BoostPowerRestore)
+perk3_below                                                           = 0.1   ; perk 3 "Second wind": stamina below this ...
+perk3_gain                                                            = 0.3   ; ... gives this much at once ...
+perk3_cd_min                                                          = 5     ; ... not more often than every N game minutes
+
+[skill_athletics]
+tier                                                                  = 2
+slot                                                                  = 2
+requires                                                              = endurance:2
+run_per_rank                                                          = 0.02  ; run speed share of the base value per step
+sprint_per_rank                                                       = 0.03
+perk3_jump                                                            = 0.10  ; perk 3: jump speed share
+perk5_fall                                                            = 0.5   ; perk 5: less fall damage (the fall is a strike hit without an enemy, to be checked in the log)
+
+[skill_toughness]
+tier                                                                  = 2
+slot                                                                  = 1
+requires                                                              = strength:2, endurance:2
+per_rank                                                              = 0.03   ; less incoming fire_wound / wound / strike damage per step
+perk3_bleed                                                           = 0.00015 ; perk 3: extra bleeding healing (BoostBleedingRestore, the base wound_incarnation_v is 0.0003)
+perk5_chance                                                          = 0.15   ; perk 5: a hit stronger than perk5_threshold ...
+perk5_threshold                                                       = 0.5
+perk5_mult                                                            = 0.5    ; ... is cut by this multiplier with this chance
+
+[skill_survival]
+tier                                                                  = 1
+slot                                                                  = 0
+hunger_base                                                           = 0.000027 ; satiety_v of configs\creatures\actor.ltx (the base hunger speed, per game second)
+hunger_per_rank                                                       = 0.06     ; share of hunger compensated per step
+rad_per_rank                                                          = 0.00005  ; extra radiation removal per step (absolute: the base radiation_v is 0)
+perk3_chance                                                          = 0.35     ; perk 3: a chance for +1 part of a mutant
+perk5_rad                                                             = 0.25     ; perk 5: less incoming radiation
+
+[skill_medic]
+tier                                                                  = 2
+slot                                                                  = 1
+requires                                                              = survival:2
+per_rank                                                              = 0.08    ; extra healing of a medical item per step (a share of the base heal of [medic_items])
+perk3_hp_restore                                                      = 0.0002  ; perk 3: health regeneration (BoostHpRestore, absolute)
+perk5_companion                                                       = 0.25    ; perk 5 "Field surgeon": a medkit heals the companions around too (this much HP) ...
+perk5_radius                                                          = 10      ; ... within this many meters
+
+[skill_sense]
+tier                                                                  = 2
+slot                                                                  = 2
+requires                                                              = survival:2
+degrade_per_rank                                                      = 0.08    ; artefacts degrade slower per step (needs artefact_degradation.degrade_factor of the base)
+anomaly_per_rank                                                      = 0.03    ; less damage of the anomalies per step
+perk3_chance                                                          = 0.2     ; perk 3 "Find": the first pick of an artefact: a chance of ...
+perk3_cond                                                            = 0.1     ; ... +this to its condition
+perk5_chance                                                          = 0.3     ; perk 5 "Sniff": an opened stash: a chance of an extra item of [sense_stash_bonus]
+
+[skill_mechanic]
+tier                                                                  = 1
+slot                                                                  = 1
+repair_per_rank                                                       = 0.04    ; extra condition after a repair per step
+perk3_repair_mult                                                     = 1.5     ; perk 3: the repair bonus multiplier (the discount on upgrades was dropped: the base never reads it)
+perk5_repair_mult                                                     = 2       ; perk 5: the repair bonus multiplier (instead of the perk 3)
+
+[skill_trade]
+tier                                                                  = 1
+slot                                                                  = 2
+buy_per_rank                                                          = 0.02    ; cheaper purchase per step
+sell_per_rank                                                         = 0.03    ; dearer sale per step
+perk3_patches                                                         = 0.15    ; perk 3: more money for faction patches (api.value("trade_patches"), read by gwd_patches)
+perk5_own_trader                                                      = 0.10    ; perk 5: cheaper purchase at the traders of the own faction
+
+[skill_leadership]
+tier                                                                  = 2
+slot                                                                  = 1
+requires                                                              = diplomacy:2
+per_rank                                                              = 0.03    ; less damage to the companions per step
+perk3_seats                                                           = 1       ; perk 3: seats in the squad (max_actor_squad_size)
+perk5_seats                                                           = 1       ; perk 5: one more seat; the discount on hiring squads is skipped (dialogs_buy_squads is not touched)
+
+[skill_diplomacy]
+tier                                                                  = 1
+slot                                                                  = 1
+up_per_rank                                                           = 0.05    ; the goodwill of factions grows faster per step
+down_per_rank                                                         = 0.05    ; ... and falls slower
+perk3_recruit                                                         = 0.10    ; perk 3: api.value("diplomacy_recruit") - a share of the chance to recruit a prisoner
+perk5_lootfine                                                        = 0.5     ; perk 5: api.value("diplomacy_lootfine") - less fine of looting (gwd_loot_claim)
+
+; (queue 2, engine) visibility, noise (multipliers of the actor: the total of a factor = the product, see gwd_skills_engine)
+[skill_stealth]
+tier                                                                  = 1
+slot                                                                  = 2
+engine                                                                = true
+vis_per_rank                                                          = 0.05   ; less visibility to NPCs per step (visibility = 1 - rank * this)
+noise_per_rank                                                        = 0.06   ; less noise of steps and items per step (noise = 1 - rank * this)
+perk3_crouch                                                          = 0.15   ; perk 3: crouching, visibility is lower by this share more
+perk5_witness                                                         = 0.5    ; perk 5: api.value("stealth_witness") - the witnesses of looting (gwd_loot_claim) see this share nearer
+
+; --- Capstones (tier 3): one step, cost 3, from the level 20. The values add to the skills they name.
+
+; "Veteran": a low health makes the player harder to kill, the firearm hits harder
+[skill_veteran]
+tier                                                                  = 3
+slot                                                                  = 0
+capstone                                                              = true
+max_rank                                                              = 1
+cost                                                                  = 3
+min_level                                                             = 20
+requires                                                              = marksman:3, toughness:3, survival:3
+low_hp                                                                = 0.3    ; below this health ...
+low_hp_cut                                                            = 0.25   ; ... incoming damage is lower by this share
+fire_dmg                                                              = 0.10   ; firearm damage of the player to NPCs and mutants
+
+; "Ghost": a knife hit on a target that does not see the player, a faster sprint
+[skill_ghost]
+tier                                                                  = 3
+slot                                                                  = 0
+capstone                                                              = true
+max_rank                                                              = 1
+cost                                                                  = 3
+min_level                                                             = 20
+requires                                                              = stealth:3, athletics:3, melee:3
+unseen_melee                                                          = 1.0   ; extra knife damage share when the target does not see the player
+sprint                                                                = 0.05  ; sprint speed share of the base value (adds to athletics)
+
+; "Field surgeon": medical items heal more and stop the bleeding
+[skill_surgeon]
+tier                                                                  = 3
+slot                                                                  = 0
+capstone                                                              = true
+max_rank                                                              = 1
+cost                                                                  = 3
+min_level                                                             = 20
+requires                                                              = medic:3, survival:3
+heal                                                                  = 0.25   ; extra heal share of a medical item (adds to medic)
+stop_bleed                                                            = 1      ; a medical item of [medic_items] heals this share of the bleeding (1 - all of it)
+
+; "Jack of all trades": repair and trade a bit better
+[skill_jack]
+tier                                                                  = 3
+slot                                                                  = 0
+capstone                                                              = true
+max_rank                                                              = 1
+cost                                                                  = 3
+min_level                                                             = 20
+requires                                                              = mechanic:3, gunsmith:3, trade:2
+repair                                                                = 0.05   ; extra condition after a repair (adds to mechanic)
+buy                                                                   = 0.03   ; cheaper purchase (adds to trade)
+sell                                                                  = 0.03   ; dearer sale (adds to trade)
+
+; "Commander": the companions are tougher, one more seat in the squad
+[skill_commander]
+tier                                                                  = 3
+slot                                                                  = 0
+capstone                                                              = true
+max_rank                                                              = 1
+cost                                                                  = 3
+min_level                                                             = 20
+requires                                                              = leadership:3, diplomacy:3, marksman:2
+companion                                                             = 0.10   ; less damage to the companions (adds to leadership)
+seats                                                                 = 1      ; seats in the squad (adds to leadership)
+
+; --- Medical items for the skill "medic": section = the base heal of the item (a share of the health, 0..1). The bonus is
+; base heal * medic per_rank * rank. The items that heal over time (boost_health_restore) are listed with the heal they give in the end.
+[medic_items]
+bandage                                                               = 0.1
+medkit                                                                = 0.3
+medkit_army                                                           = 0.4
+medkit_scientic                                                       = 0.5
+medkit_elite                                                          = 0.6
+
+; --- Extra items of the stash perk 5 of the sense: list = the sections, <section> = the weight of the pick
+[sense_stash_bonus]
+list                                                                  = medkit, bandage, ammo_9x19_fmj, ammo_5.45x39_fmj, ammo_12x70_buck, grenade_f1
+medkit                                                                = 3
+bandage                                                               = 4
+ammo_9x19_fmj                                                         = 3
+ammo_5.45x39_fmj                                                      = 3
+ammo_12x70_buck                                                       = 2
+grenade_f1                                                            = 1
+
+; --- Mutants that give experience: the clsid keys (names of Lua clsid.<key>); the kind is the key without "_s"
+; and is the key of [src_kill_mutant]. A clsid that is not in the list (crows, phantoms ...) gives nothing.
+[mutant_kinds]
+list                                                                  = bloodsucker_s, boar_s, burer_s, chimera_s, controller_s, dog_s, flesh_s, gigant_s, poltergeist_s, psy_dog_s, pseudodog_s, snork_s, tushkano_s, cat_s, fracture_s, zombie_s, rat_s
+
+; --- Antifarm off in these game modes (ids of gw_game_modes, a comma list): the waves of "survival" are many kills
+; of the same kinds by design. Add meatgrinder here to turn it off there too.
+[antifarm]
+off_in_modes                                                          = survival
+
+; --- Sources of experience. xp - the base reward; antifarm - the key counter in a window of window_h game hours:
+; the reward = xp * max(floor, decay ^ n) (n - rewards of this key in the window). Gains are scaled by the option "xp multiplier".
+
+; Killing an NPC: by the rank of the victim (ranks.get_obj_rank_name). Enemy x1, neutral x[neutral_mult], own or friendly
+; faction x0, a wounded or surrendered victim x[wounded_mult]; a faction leader adds leader_bonus (the antifarm and the multiplier apply to the sum).
+[src_kill_npc]
+novice                                                                = 10
+experienced                                                           = 25
+veteran                                                               = 50
+master                                                                = 80
+legend                                                                = 120
+default                                                               = 10
+neutral_mult                                                          = 0.5
+wounded_mult                                                          = 0.3
+leader_bonus                                                          = 200
+antifarm                                                              = true
+window_h                                                              = 24
+decay                                                                 = 0.85
+floor                                                                 = 0.1
+
+[src_kill_mutant]
+tushkano                                                              = 2
+flesh                                                                 = 5
+dog                                                                   = 4
+pseudodog                                                             = 10
+boar                                                                  = 8
+snork                                                                 = 15
+bloodsucker                                                           = 30
+burer                                                                 = 40
+controller                                                            = 60
+chimera                                                               = 70
+gigant                                                                = 80
+poltergeist                                                           = 25
+psy_dog                                                               = 35
+fracture                                                              = 20
+cat                                                                   = 12
+zombie                                                                = 3
+rat                                                                   = 1
+default                                                               = 10
+antifarm                                                              = true
+window_h                                                              = 1
+decay                                                                 = 0.25
+floor                                                                 = 0.1
+
+; First pick of an artefact: xp = base + min(cost / cost_div, cost_cap)
+[src_artefact]
+base                                                                  = 25
+cost_div                                                              = 1000
+cost_cap                                                              = 35
+antifarm                                                              = false
+
+[src_stash]
+xp                                                                    = 30
+antifarm                                                              = false
+
+; Capture of a smart by the player: once per smart per window (decay 0)
+[src_capture]
+xp                                                                    = 50
+antifarm                                                              = true
+window_h                                                              = 24
+decay                                                                 = 0
+floor                                                                 = 0
+
+; The owner of a smart became the faction of the player (gw_eoc); only when the actor is nearer than capture_radius (m)
+[src_owner]
+xp                                                                    = 15
+capture_radius                                                        = 100
+antifarm                                                              = true
+window_h                                                              = 24
+decay                                                                 = 0
+floor                                                                 = 0
+
+[src_repair]
+xp                                                                    = 5
+min_gain                                                              = 0.05
+antifarm                                                              = false
+
+; Completed task: xp by default; [task_xp] overrides by the prefix of the task id (the longest prefix wins)
+[src_task]
+xp                                                                    = 40
+antifarm                                                              = false
+
+[task_xp]
+; list = prefixes of the task ids, <prefix> = the experience. Example:  list = gwd_   and   gwd_ = 60
+list                                                                  = 
+
+[src_interrogate_recruit]
+xp                                                                    = 40
+antifarm                                                              = false
+
+[src_interrogate_ransom]
+xp                                                                    = 25
+antifarm                                                              = false
+
+[src_patch]
+xp                                                                    = 2
+antifarm                                                              = false

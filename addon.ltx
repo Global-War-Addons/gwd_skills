@@ -1,0 +1,28 @@
+; Addon manifest. The same file goes to the root of the package (zip) of every version.
+; Format and fields: wiki/doc/plugins/manifest.md. A comment is from ";" or "//" to the end of the line (no https:// links here:
+; they are in catalog/catalog.ltx).
+; The plan of the addon: plans/addons_gwd_wave/spec.md (section 07, A17; the folder of the workspace "plans").
+;
+; gwd_skills - the level of the player and the tree of 16 skills. Experience for kills, finds, repairs, tasks, captures and
+; interrogations; points of a level go to the skills (5 steps, perks on the 3rd and the 5th). A skill reset costs money and is
+; possible only at the leader of the own faction. Other addons give experience through the export "gwd_skills".
+; 13 skills need no engine change; marksman, gunsmith and stealth need a game build with db.actor:set_actor_factor (on an old build
+; they are shown with a note and no points can be put in them).
+
+[addon]
+id       = gwd_skills   ; = the name of the repo: a-z 0-9 _; the prefix gwd_ - the addons of the team. In the log - [addon:gwd_skills]
+version  = 0.3.0        ; MAJOR.MINOR.PATCH; the release of this version - the tag v0.3.0
+type     = script       ; content | graphics | audio | script | ui | localization | library | location
+api_min  = 0.1.0        ; the version of the addons API the CODE of the addon is written for
+game     = Global-War-Dev ; the game releases the addon is made for: the launcher installs it only there
+; depends      =
+; The partners are optional: when they are installed they load first and their events / functions are used for the experience
+load_after   = gwd_prisoners, gwd_patches, gwd_loot_claim
+
+[capabilities]
+; fs_write
+; ffi
+; os_exec
+
+[lua]
+entry = gwd_skills_main ; gamedata\scripts\gwd_skills_main.script: on_load(ctx), on_game_start(), on_unload(ctx)

@@ -1,0 +1,386 @@
+-- gwd_skills_integr - the sources of the experience: the events and the functions of the base and of the partner addons
+-- (gwd_prisoners, gwd_patches). Everything is put in sync() while the addon is on and taken back when it is off
+-- (gwd_skills_xp.wire_*), and nothing of the base is replaced: callbacks of the engine, hooks of addons.hook_*.
+--
+-- Sources (the config configs\gwd_skills\gwd_skills.ltx, sections [src_<id>]):
+--   kill_npc, kill_mutant   - npc_on_death_callback / monster_on_death_callback (the killer is the actor; a companion gives
+--                             nothing: that is intended);
+--   artefact, stash         - hook xr_statistic.inc_counter ("artefacts_found" / "stashes_found"), the id of the artefact
+--                             is caught by a hook before xr_statistic.inc_counter_artefacts;
+--   capture, owner          - smart_terrain_on_capture_finished / gw_eoc_smart_owner_changed;
+--   repair                  - hooks of ui_itm_repair.repair_ui.OnButton_repair (before: the item, after: the gain);
+--   task                    - hook task_manager.task_callback (the one place where native tasks and the tasks of addons end);
+--   interrogate_*, patch    - the events gwd_prisoners_on_interrogated / gwd_patches_on_turnin when the partner declares them,
+--                             until then hooks on gwd_prisoners_main.note_recruit / note_ransom and gwd_patches_rules.apply.
+-- The perks of the sense that live on the same events (the "Find" and the "Sniff") are here too.
+-- Logs: utils.debug, lines start with [addon:gwd_skills].
+
+local last_art_id = nil -- the artefact the base is counting now (set before inc_counter_artefacts)
+local repair_ctx = nil -- {id, con} of the item being repaired
+local partner_event = {prisoners = false, patches = false} -- the partner sent its event: the fallback hook does not count
+
+local function log(fmt, ...)
+  utils.debug("[addon:gwd_skills] integr: " .. fmt, ...)
+end
+
+local function cn(section, key, def)
+  return gwd_skills_xp.cfg_num(section, key, def)
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Registration of the built-in sources (on_load; the values are read from the config when the reward is counted)
+------------------------------------------------------------------------------------------------------------------------
+
+local function reg(id, xp_fn, antifarm)
+  gwd_skills_xp.register_source(id, {
+    xp = xp_fn,
+    antifarm = antifarm and "ltx" or nil,
+    label = "st_gwd_skills_src_" .. id,
+    builtin = true
+  })
+end
+
+local function ctx_xp(ctx)
+  return ctx and ctx.xp or 0
+end
+
+function register_sources()
+  reg("kill_npc", ctx_xp, true)
+  reg("kill_mutant", ctx_xp, true)
+  reg("artefact", ctx_xp, true)
+  reg("stash", function()
+    return cn("src_stash", "xp", 30)
+  end, true)
+  reg("capture", function()
+    return cn("src_capture", "xp", 50)
+  end, true)
+  reg("owner", function()
+    return cn("src_owner", "xp", 15)
+  end, true)
+  reg("repair", function()
+    return cn("src_repair", "xp", 5)
+  end, true)
+  reg("task", ctx_xp, true)
+  reg("interrogate_recruit", function()
+    return cn("src_interrogate_recruit", "xp", 40)
+  end, true)
+  reg("interrogate_ransom", function()
+    return cn("src_interrogate_ransom", "xp", 25)
+  end, true)
+  reg("patch", function(ctx)
+    return cn("src_patch", "xp", 2) * (ctx and ctx.count or 1)
+  end, true)
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Kills
+------------------------------------------------------------------------------------------------------------------------
+
+local function actor_is(who)
+  return who ~= nil and db.actor ~= nil and who:id() == db.actor:id()
+end
+
+-- NPC: by the rank of the victim; an enemy x1, a neutral x neutral_mult, the own or a friendly faction x0; a wounded
+-- victim x wounded_mult; the leader of a faction adds leader_bonus
+local function on_npc_death(victim, who)
+  if not (victim and actor_is(who)) then
+    return
+  end
+  gwd_skills_effects.on_actor_kill()
+  local vid = victim:id()
+  if vid == db.actor:id() or axr_companions.is_companion_id(vid) then
+    return
+  end
+  local faction = victim:character_community()
+  local own = utils.actor_base_faction()
+  local mult = 1
+  if faction == own or game_relations.is_factions_friends(own, faction) then
+    mult = 0
+  elseif not game_relations.is_factions_enemies(own, faction) then
+    mult = cn("src_kill_npc", "neutral_mult", 0.5)
+  end
+  if mult <= 0 then
+    return
+  end
+  local rank_name = ranks.get_obj_rank_name(victim)
+  local xp = cn("src_kill_npc", rank_name, cn("src_kill_npc", "default", 10)) * mult
+  if xr_wounded.is_wounded(victim) then
+    xp = xp * cn("src_kill_npc", "wounded_mult", 0.3)
+  end
+  if utils.npc_faction_role(victim) == "leader" then
+    xp = xp + cn("src_kill_npc", "leader_bonus", 200)
+  end
+  gwd_skills_xp.award("kill_npc", tostring(faction) .. ":" .. tostring(rank_name), {xp = xp})
+end
+
+-- Mutants: the clsid -> the kind of [mutant_kinds] list ("snork_s" -> "snork"); a clsid that is not listed gives nothing
+local mutant_kinds = nil
+local function kind_of(cls)
+  if not mutant_kinds then
+    mutant_kinds = {}
+    for _, key in ipairs(gwd_skills_xp.cfg_list("mutant_kinds", "list")) do
+      local c = clsid[key]
+      if c then
+        mutant_kinds[c] = (string.gsub(key, "_s$", ""))
+      end
+    end
+  end
+  return mutant_kinds[cls]
+end
+
+local function on_monster_death(victim, who)
+  if not (victim and actor_is(who)) then
+    return
+  end
+  gwd_skills_effects.on_actor_kill()
+  local kind = kind_of(victim:clsid())
+  if not kind then
+    return
+  end
+  gwd_skills_xp.award("kill_mutant", kind, {xp = cn("src_kill_mutant", kind, cn("src_kill_mutant", "default", 10))})
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Artefacts and stashes (xr_statistic.inc_counter) and the perks of the sense
+------------------------------------------------------------------------------------------------------------------------
+
+local function before_art(art_id)
+  last_art_id = art_id
+end
+
+-- "Find" (sense, perk 3): the first pick of an artefact, a chance of +condition
+local function sense_find(art_id)
+  local chance = gwd_skills_effects.value("sense_find")
+  if chance <= 0 or math.random() >= chance then
+    return
+  end
+  local obj = art_id and level.object_by_id(art_id)
+  if obj then
+    obj:set_condition(math.min(1, obj:condition() + cn("skill_sense", "perk3_cond", 0.1)))
+    gwd_skills_xp.notify("st_gwd_skills_find_news")
+  end
+end
+
+-- "Sniff" (sense, perk 5): an opened stash, a chance of an extra item (a weighted pick from [sense_stash_bonus])
+local function sense_sniff()
+  local chance = gwd_skills_effects.value("sense_sniff")
+  if chance <= 0 or not db.actor or math.random() >= chance then
+    return
+  end
+  local ini = system_ini()
+  local items, total = {}, 0
+  for _, sec in ipairs(gwd_skills_xp.cfg_list("sense_stash_bonus", "list")) do
+    local w = cn("sense_stash_bonus", sec, 1)
+    if w > 0 and ini:section_exist(sec) then
+      items[#items + 1] = {sec, w}
+      total = total + w
+    end
+  end
+  if total <= 0 then
+    return
+  end
+  local roll = math.random() * total
+  for _, it in ipairs(items) do
+    roll = roll - it[2]
+    if roll <= 0 then
+      local a = db.actor
+      alife():create(it[1], a:position(), a:level_vertex_id(), a:game_vertex_id(), a:id())
+      log("sniff: %s", it[1])
+      gwd_skills_xp.notify("st_gwd_skills_sniff_news", game.translate_string(ini:r_string_ex(it[1], "inv_name") or it[1]))
+      return
+    end
+  end
+end
+
+local function after_counter(result, statistic)
+  if statistic == "artefacts_found" then
+    local id = last_art_id
+    last_art_id = nil
+    local xp = cn("src_artefact", "base", 25)
+    local se = id and alife_object(id)
+    local sec = se and se:section_name()
+    if sec then
+      local cost = system_ini():r_float_ex(sec, "cost", 0)
+      xp = xp + math.min(cn("src_artefact", "cost_cap", 35), cost / math.max(1, cn("src_artefact", "cost_div", 1000)))
+    end
+    gwd_skills_xp.award("artefact", tostring(id), {xp = xp})
+    sense_find(id)
+  elseif statistic == "stashes_found" then
+    -- inc_counter gets no stash id: the key is the level (the antifarm of the ltx counts the stashes per location)
+    gwd_skills_xp.award("stash", level.name())
+    sense_sniff()
+  end
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Smarts
+------------------------------------------------------------------------------------------------------------------------
+
+-- The player captured a smart (sim_smart_capture): once per smart per window
+local function on_capture(smart)
+  if smart and smart.id then
+    gwd_skills_xp.award("capture", "smart:" .. smart.id)
+  end
+end
+
+-- gw_eoc: the owner of a smart became the faction of the player, and the player is near
+local function on_owner_changed(smart_id, old_owner, new_owner)
+  if not db.actor or new_owner == "none" or new_owner ~= utils.actor_base_faction() then
+    return
+  end
+  local se = alife_object(smart_id)
+  if not se then
+    return
+  end
+  if db.actor:position():distance_to(se.position) <= cn("src_owner", "capture_radius", 100) then
+    gwd_skills_xp.award("owner", "smart:" .. smart_id)
+  end
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Repair (the window of the base) and the bonus of the mechanic
+------------------------------------------------------------------------------------------------------------------------
+
+local function repair_before(wnd)
+  repair_ctx = nil
+  if not (wnd and wnd.list_box) then
+    return
+  end
+  local index = wnd.list_box:GetSelectedIndex()
+  if index == -1 then
+    return
+  end
+  local item = wnd.list_box:GetItemByIndex(index)
+  local obj = item and item.item_id and level.object_by_id(item.item_id)
+  if obj then
+    repair_ctx = {id = obj:id(), con = obj:condition(), sec = obj:section(), weapon = IsWeapon(obj) == true}
+  end
+end
+
+local function repair_after(result, wnd)
+  local c = repair_ctx
+  repair_ctx = nil
+  local obj = c and level.object_by_id(c.id)
+  if not obj then
+    return
+  end
+  local gain = obj:condition() - c.con
+  if gain <= 0 then
+    return
+  end
+  -- Mechanic: the extra condition on top of what the base gave
+  local bonus = gwd_skills_effects.value("mechanic_repair")
+  -- Gunsmith perk 3: a weapon repair kit repairs better (a share of the base gain; the same code path as the mechanic)
+  if c.weapon then
+    bonus = bonus + gain * gwd_skills_effects.value("gunsmith_repair")
+  end
+  if bonus > 0 then
+    obj:set_condition(math.min(1, obj:condition() + bonus))
+    gain = obj:condition() - c.con
+  end
+  if gain >= cn("src_repair", "min_gain", 0.05) then
+    -- The key is the section of the item: the antifarm of the ltx counts repairs of the same kind
+    gwd_skills_xp.award("repair", c.sec)
+  end
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Tasks
+------------------------------------------------------------------------------------------------------------------------
+
+-- The reward of a task: [task_xp] list = prefixes; the longest prefix of the task id wins, else [src_task] xp
+local function task_xp(id)
+  local best, best_len = nil, -1
+  for _, prefix in ipairs(gwd_skills_xp.cfg_list("task_xp", "list")) do
+    if #prefix > best_len and string.sub(id, 1, #prefix) == prefix then
+      best, best_len = prefix, #prefix
+    end
+  end
+  if best then
+    return cn("task_xp", best, cn("src_task", "xp", 40))
+  end
+  return cn("src_task", "xp", 40)
+end
+
+local function after_task(result, tsk, state)
+  if state ~= task.completed or not tsk then
+    return
+  end
+  local id = tostring(tsk:get_id())
+  gwd_skills_xp.award("task", id, {xp = task_xp(id)})
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Partner addons (soft: nothing happens without them)
+------------------------------------------------------------------------------------------------------------------------
+
+-- gwd_prisoners: the event (when the partner declares it) or, until then, hooks on its functions
+local function on_interrogated(npc_id, outcome)
+  partner_event.prisoners = true
+  if outcome == "recruit" then
+    gwd_skills_xp.award("interrogate_recruit", tostring(npc_id))
+  elseif outcome == "ransom" then
+    gwd_skills_xp.award("interrogate_ransom", tostring(npc_id))
+  end
+end
+
+local function after_note_recruit(result, npc)
+  if not partner_event.prisoners then
+    gwd_skills_xp.award("interrogate_recruit", npc and tostring(npc:id()) or nil)
+  end
+end
+
+local function after_note_ransom(result)
+  if not partner_event.prisoners then
+    gwd_skills_xp.award("interrogate_ransom")
+  end
+end
+
+-- gwd_patches: the event gwd_patches_on_turnin(recipient, count) or a hook on gwd_patches_rules.apply
+local function on_turnin(recipient, count)
+  partner_event.patches = true
+  -- The key is the recipient (a faction / a trader): the antifarm of the ltx can count the turn-ins per recipient
+  gwd_skills_xp.award("patch", recipient ~= nil and tostring(recipient) or nil, {count = tonumber(count) or 1})
+end
+
+local function after_apply(result, res)
+  if result and not partner_event.patches and res and (res.accepted or 0) > 0 then
+    gwd_skills_xp.award("patch", nil, {count = res.accepted})
+  end
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Put / take back
+------------------------------------------------------------------------------------------------------------------------
+
+function sync()
+  local x = gwd_skills_xp
+  local on = x.enabled()
+  x.wire_cb("npc_on_death_callback", on_npc_death, on)
+  x.wire_cb("monster_on_death_callback", on_monster_death, on)
+  x.wire_cb("smart_terrain_on_capture_finished", on_capture, on)
+  x.wire_cb("gw_eoc_smart_owner_changed", on_owner_changed, on)
+  x.wire_hook("art_before", "before", "xr_statistic.inc_counter_artefacts", before_art, on)
+  x.wire_hook("inc_counter", "after", "xr_statistic.inc_counter", after_counter, on)
+  x.wire_hook("task", "after", "task_manager.task_callback", after_task, on)
+  x.wire_hook("repair_before", "before", "ui_itm_repair.repair_ui.OnButton_repair", repair_before, on)
+  x.wire_hook("repair_after", "after", "ui_itm_repair.repair_ui.OnButton_repair", repair_after, on)
+
+  -- Partners: an event if it is declared (event_bus.schema), else a hook while the addon is loaded
+  local has_pr_event = event_bus.schema("gwd_prisoners_on_interrogated") ~= nil
+  local has_pa_event = event_bus.schema("gwd_patches_on_turnin") ~= nil
+  x.wire_bus("prisoners", "gwd_prisoners_on_interrogated", on_interrogated, on and has_pr_event)
+  x.wire_bus("patches", "gwd_patches_on_turnin", on_turnin, on and has_pa_event)
+  local pr_hook = on and not has_pr_event and addons.is_loaded("gwd_prisoners")
+  x.wire_hook("note_recruit", "after", "gwd_prisoners_main.note_recruit", after_note_recruit, pr_hook)
+  x.wire_hook("note_ransom", "after", "gwd_prisoners_main.note_ransom", after_note_ransom, pr_hook)
+  x.wire_hook("patch_apply", "after", "gwd_patches_rules.apply", after_apply,
+    on and not has_pa_event and addons.is_loaded("gwd_patches"))
+end
+
+function on_unload()
+  last_art_id = nil
+  repair_ctx = nil
+  mutant_kinds = nil
+  partner_event = {prisoners = false, patches = false}
+end

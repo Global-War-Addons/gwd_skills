@@ -1,0 +1,858 @@
+-- gwd_skills_xp - the core of the gwd_skills addon: config access, options, the save data, the level and the experience,
+-- the registry of the sources and of the modifiers of the experience (the API for other addons), the points and the ranks
+-- of the skills, the small helpers of hooks / callbacks that the other modules share.
+--
+-- The level of the player is NOT character_rank of the base (spec 0.4 item 11): it lives only here, in addons.state.
+-- Other addons give experience through the export of the addon (see gwd_skills_main.build_api): add_xp / award /
+-- register_source / register_modifier. Antifarm and the "xp multiplier" option work the same for every source.
+--
+-- Logs: utils.debug, lines start with [addon:gwd_skills].
+
+local ADDON_ID = "gwd_skills"
+
+-- The options tab (caption: string ui_mm_<tab>), the key of an option for addons.options.get: "<tab>:<id>"
+OPT_TAB = "gwd_skills"
+OPT = {
+  enabled = {typ = "check", default = false},
+  xp_mult = {typ = "track", default = 100, min = 25, max = 300, step = 25},
+  notify_level = {typ = "check", default = true},
+  notify_xp = {typ = "check", default = false},
+  antifarm = {typ = "check", default = true},
+  show_engine_skills = {typ = "check", default = true}
+}
+
+local CONFIG_FILE = "gwd_skills\\gwd_skills.ltx"
+local NEWS_ICON = "ui_iconsTotal_grouping"
+local NEWS_MS = 8000
+local MSG_SECONDS = 3
+local MAX_DT_SECONDS = 120 -- the longest game time step a periodic effect counts for (sleep and time skips)
+
+local st = nil -- the save object (addons.state)
+local declared = false -- the events of the addon are declared
+
+local function log(fmt, ...)
+  utils.debug("[addon:" .. ADDON_ID .. "] " .. fmt, ...)
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Options
+------------------------------------------------------------------------------------------------------------------------
+
+function opt_id(name)
+  return ADDON_ID .. "_" .. name
+end
+
+function opt(name)
+  local def = OPT[name]
+  local v = addons.options.get(OPT_TAB .. ":" .. opt_id(name))
+  if v == nil then
+    return def and def.default
+  end
+  return v
+end
+
+function enabled()
+  return opt("enabled") == true
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Config (configs\gwd_skills\gwd_skills.ltx; the ini is cached by utils.ini_cached)
+------------------------------------------------------------------------------------------------------------------------
+
+local function ini()
+  return utils.ini_cached(CONFIG_FILE)
+end
+
+function cfg_num(section, key, def)
+  local f = ini()
+  if f:section_exist(section) and f:line_exist(section, key) then
+    return f:r_float_ex(section, key, def)
+  end
+  return def
+end
+
+function cfg_bool(section, key, def)
+  local f = ini()
+  if f:section_exist(section) and f:line_exist(section, key) then
+    return f:r_bool_ex(section, key, def)
+  end
+  return def
+end
+
+function cfg_str(section, key, def)
+  local f = ini()
+  if f:section_exist(section) and f:line_exist(section, key) then
+    return f:r_string_ex(section, key) or def
+  end
+  return def
+end
+
+-- "a, b, c" -> {"a", "b", "c"}
+local list_cache = {}
+function cfg_list(section, key)
+  local ck = section .. "&" .. key
+  local res = list_cache[ck]
+  if res then
+    return res
+  end
+  res = {}
+  local s = cfg_str(section, key, nil)
+  if s then
+    for item in string.gmatch(s, "[^,]+") do
+      local t = string.gsub(item, "^%s*(.-)%s*$", "%1")
+      if t ~= "" then
+        res[#res + 1] = t
+      end
+    end
+  end
+  list_cache[ck] = res
+  return res
+end
+
+local numlist_cache = {}
+local function cfg_numlist(section, key)
+  local ck = section .. "&" .. key
+  local res = numlist_cache[ck]
+  if res then
+    return res
+  end
+  res = {}
+  for _, s in ipairs(cfg_list(section, key)) do
+    res[#res + 1] = tonumber(s) or 0
+  end
+  numlist_cache[ck] = res
+  return res
+end
+
+-- A value of a skill: [skill_<id>] key
+function sk(skill_id, key, def)
+  return cfg_num("skill_" .. skill_id, key, def)
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- The tree: groups and skills (the order of the config is the order of the window)
+------------------------------------------------------------------------------------------------------------------------
+
+local groups_cache = nil
+local skills_cache = nil
+local skill_order = nil
+
+-- "a:2, b:3" -> {{id = "a", rank = 2}, {id = "b", rank = 3}} (a missing rank is 1)
+local function parse_requires(sid)
+  local res = {}
+  for _, item in ipairs(cfg_list("skill_" .. sid, "requires")) do
+    local id, n = string.match(item, "^([%w_]+)%s*:?%s*(%d*)$")
+    if id then
+      res[#res + 1] = {id = id, rank = tonumber(n) or 1}
+    else
+      log("skill %s: bad requirement '%s'", sid, item)
+    end
+  end
+  return res
+end
+
+local function opt_num(sec, key)
+  local v = cfg_num(sec, key, nil)
+  return v and math.floor(v) or nil
+end
+
+local function load_defs()
+  if groups_cache then
+    return
+  end
+  groups_cache = {}
+  skills_cache = {}
+  skill_order = {}
+  for _, gid in ipairs(cfg_list("groups", "list")) do
+    local g = {id = gid, skills = {}}
+    for _, sid in ipairs(cfg_list("group_" .. gid, "skills")) do
+      local sec = "skill_" .. sid
+      g.skills[#g.skills + 1] = sid
+      skill_order[#skill_order + 1] = sid
+      skills_cache[sid] = {
+        id = sid,
+        group = gid,
+        engine = cfg_bool(sec, "engine", false),
+        tier = opt_num(sec, "tier") or 1, -- the row of the tree (1 - the top)
+        slot = opt_num(sec, "slot") or 0, -- the place in the row of the branch: 1 left, 2 right, 0 middle
+        capstone = cfg_bool(sec, "capstone", false),
+        max_rank = opt_num(sec, "max_rank"), -- nil: [ranks] max
+        cost = opt_num(sec, "cost"), -- nil: [ranks] rank_cost
+        min_level = opt_num(sec, "min_level"), -- nil: [ranks] rank_min_level
+        requires = parse_requires(sid)
+      }
+    end
+    groups_cache[#groups_cache + 1] = g
+  end
+end
+
+function groups()
+  load_defs()
+  return groups_cache
+end
+
+function skill_ids()
+  load_defs()
+  return skill_order
+end
+
+function skill_def(id)
+  load_defs()
+  return skills_cache[id]
+end
+
+function rank_max()
+  return math.max(1, math.floor(cfg_num("ranks", "max", 5)))
+end
+
+-- The cost of the step n (1..rank_max) and the least level of the player for it
+function rank_cost(n)
+  local l = cfg_numlist("ranks", "rank_cost")
+  return l[n] or l[#l] or 1
+end
+
+function rank_min_level(n)
+  local l = cfg_numlist("ranks", "rank_min_level")
+  return l[n] or l[#l] or 1
+end
+
+-- The same for one skill: [skill_<id>] max_rank / cost / min_level override the common [ranks] (a capstone has 1 rank)
+function skill_rank_max(id)
+  local def = skill_def(id)
+  return def and def.max_rank or rank_max()
+end
+
+function skill_cost(id, n)
+  local def = skill_def(id)
+  return def and def.cost or rank_cost(n)
+end
+
+function skill_min_level(id, n)
+  local def = skill_def(id)
+  return def and def.min_level or rank_min_level(n)
+end
+
+-- The requirements of a skill: {{id = skill, rank = N}, ...} (requires = id:rank, ... of the config)
+function requires(id)
+  local def = skill_def(id)
+  return def and def.requires or {}
+end
+
+-- Are the requirements met by these ranks (nil - the ranks of the save)
+function requires_met(id, ranks)
+  if not ranks then
+    local d = data()
+    ranks = d and d.skills or {}
+  end
+  for _, req in ipairs(requires(id)) do
+    if (ranks[req.id] or 0) < req.rank then
+      return false
+    end
+  end
+  return true
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- The save data (addons.state, version 1)
+--   level, xp (to the next level), xp_total, points (free), skills[id] = rank 0..5,
+--   farm[key] = {n, t = CTime table, w = window in seconds} (antifarm), resets, perk_cd[id] = CTime table, farm_clean
+------------------------------------------------------------------------------------------------------------------------
+
+local function new_data()
+  return {level = 1, xp = 0, xp_total = 0, points = 0, skills = {}, farm = {}, resets = 0, perk_cd = {}}
+end
+
+-- Called from on_load: one save object per Lua state
+function init_state(ctx)
+  st = addons.state(ctx.id, {
+    version = 1,
+    default = new_data,
+    -- Version 1 is the first: nothing to convert. validate() brings the points in line with the config
+    migrate = function(from, d, info)
+      return d
+    end
+  })
+end
+
+-- The table of the data (take it every time: after load_state it is another table). The fields are filled in: the
+-- block of the save may be written by an older version
+function data()
+  if not st then
+    return nil
+  end
+  local d = st:data()
+  d.level = d.level or 1
+  d.xp = d.xp or 0
+  d.xp_total = d.xp_total or 0
+  d.points = d.points or 0
+  d.skills = d.skills or {}
+  d.farm = d.farm or {}
+  d.resets = d.resets or 0
+  d.perk_cd = d.perk_cd or {}
+  return d
+end
+
+function rank(skill_id)
+  local d = data()
+  return d and d.skills[skill_id] or 0
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Level, experience, points
+------------------------------------------------------------------------------------------------------------------------
+
+function max_level()
+  return math.max(1, math.floor(cfg_num("levels", "max", 50)))
+end
+
+-- Experience to the next level from the level L
+function xp_need(L)
+  return math.max(1, math.floor(cfg_num("levels", "xp_base", 100) * (L ^ cfg_num("levels", "xp_exp", 1.5)) + 0.5))
+end
+
+-- Points given on reaching the level L (L >= 2). The last level gives no bonus (1 -> max = 53 points by default)
+local function points_for_level(L)
+  local p = cfg_num("levels", "points_per_level", 1)
+  local every = cfg_num("levels", "bonus_points_every", 10)
+  if every > 0 and L % every == 0 and L < max_level() then
+    p = p + cfg_num("levels", "bonus_points", 1)
+  end
+  return p
+end
+
+-- All points of the levels 2..L
+function earned_points(L)
+  local sum = 0
+  for l = 2, L do
+    sum = sum + points_for_level(l)
+  end
+  return sum
+end
+
+-- Points spent on the skills of d
+function spent_points(d)
+  local sum = 0
+  for id, r in pairs(d.skills) do
+    for n = 1, r do
+      sum = sum + skill_cost(id, n)
+    end
+  end
+  return sum
+end
+
+-- Brings the loaded data in line with the config (on_game_start): the level is not above the max, a skill that is
+-- gone from the config (or a rank above the max) gives its points back, the points follow the costs of the config
+function validate()
+  local d = data()
+  if not d then
+    return
+  end
+  local maxL = max_level()
+  d.level = math.min(math.max(1, math.floor(d.level)), maxL)
+  if d.level >= maxL then
+    d.xp = 0
+  end
+  for id, r in pairs(d.skills) do
+    if not skill_def(id) or type(r) ~= "number" or r <= 0 then
+      d.skills[id] = nil
+    elseif r > skill_rank_max(id) then
+      d.skills[id] = skill_rank_max(id)
+    end
+  end
+  local free = earned_points(d.level) - spent_points(d)
+  if free < 0 then
+    -- the costs of the config grew over the earned points: nothing can be kept, all the points are given back
+    log("validate: the ranks cost more than the earned points, the skills are reset")
+    d.skills = {}
+    free = earned_points(d.level)
+  end
+  d.points = free
+  log("validate: level %d, xp %d, points %d, resets %d", d.level, d.xp, d.points, d.resets)
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Events of the addon (event_bus): declared in on_game_start
+------------------------------------------------------------------------------------------------------------------------
+
+function declare_events()
+  event_bus.declare("gwd_skills_on_xp", "sNs") -- source, given, key
+  event_bus.declare("gwd_skills_on_level_up", "I") -- the new level
+  event_bus.declare("gwd_skills_on_skill_up", "sI") -- skill id, the new rank
+  event_bus.declare("gwd_skills_on_reset", "")
+  declared = true
+end
+
+local function emit(name, ...)
+  if declared then
+    event_bus.emit(name, ...)
+  end
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Notifications
+------------------------------------------------------------------------------------------------------------------------
+
+local function news(caption, text)
+  if not db.actor then
+    return
+  end
+  xr_sound.set_sound_play(db.actor:id(), "pda_tips")
+  utils.news_params(caption, text, NEWS_ICON, 0, NEWS_MS, 0)
+end
+
+function notify(text_id, ...)
+  news(game.translate_string("st_gwd_skills_title"), strformat(game.translate_string(text_id), ...))
+end
+
+local function notify_level(level, free)
+  if opt("notify_level") then
+    notify("st_gwd_skills_levelup_news", level, free)
+  end
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Antifarm: the counter of a key in a window of game hours
+------------------------------------------------------------------------------------------------------------------------
+
+-- The params of the antifarm of a source: a table {window_h, decay, floor}, or nil when it has none. A source with
+-- antifarm = "ltx" (the built-in ones) reads [src_<id>] of the config
+local function antifarm_params(source_id, src)
+  local a = src.antifarm
+  if a == "ltx" then
+    local sec = "src_" .. source_id
+    if not cfg_bool(sec, "antifarm", false) then
+      return nil
+    end
+    return {
+      window_h = cfg_num(sec, "window_h", 24),
+      decay = cfg_num(sec, "decay", 0.85),
+      floor = cfg_num(sec, "floor", 0.1)
+    }
+  end
+  if type(a) == "table" then
+    return {window_h = tonumber(a.window_h) or 24, decay = tonumber(a.decay) or 0.85, floor = tonumber(a.floor) or 0.1}
+  end
+  return nil
+end
+
+-- The game modes of the base where the antifarm is off ([antifarm] off_in_modes, ids of gw_game_modes: the waves of
+-- "survival" are many kills of the same kinds by design)
+local function antifarm_off_by_mode()
+  if not (gw_game_modes and gw_game_modes.is_mode) then
+    return false
+  end
+  for _, mode in ipairs(cfg_list("antifarm", "off_in_modes")) do
+    if gw_game_modes.is_mode(mode) then
+      return true
+    end
+  end
+  return false
+end
+
+-- The multiplier of the next reward of the key (1 for the first one in a window). An old entry is dropped
+local function farm_factor(d, full, adef)
+  local e = d.farm[full]
+  if e then
+    local t = utils.CTime_from_table(e.t)
+    if game.get_game_time():diffSec(t) > (e.w or adef.window_h * 3600) then
+      d.farm[full] = nil
+      e = nil
+    end
+  end
+  local n = e and e.n or 0
+  return math.max(adef.floor, adef.decay ^ n)
+end
+
+local function farm_count(d, full, adef)
+  local e = d.farm[full]
+  if e then
+    e.n = e.n + 1
+  else
+    d.farm[full] = {n = 1, t = utils.CTime_to_table(game.get_game_time()), w = adef.window_h * 3600}
+  end
+end
+
+-- Old keys are cleaned once a game day (by the window of every entry)
+local function farm_cleanup(d)
+  local now = game.get_game_time()
+  if d.farm_clean and now:diffSec(utils.CTime_from_table(d.farm_clean)) < 86400 then
+    return
+  end
+  d.farm_clean = utils.CTime_to_table(now)
+  for full, e in pairs(d.farm) do
+    if now:diffSec(utils.CTime_from_table(e.t)) > (e.w or 86400) then
+      d.farm[full] = nil
+    end
+  end
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- The registry of the sources and the modifiers (the API for other addons)
+------------------------------------------------------------------------------------------------------------------------
+
+local sources = {} -- id -> {xp = N | fn(ctx), antifarm = table | "ltx" | nil, label = string id}
+local modifiers = {} -- id -> fn(source_id, amount, ctx) -> amount
+local mod_order = {} -- ids of the modifiers in the order of the registration (a stable chain)
+
+function register_source(id, def)
+  if type(id) ~= "string" or id == "" or type(def) ~= "table" then
+    log("register_source: bad arguments")
+    return false
+  end
+  if type(def.xp) ~= "number" and type(def.xp) ~= "function" then
+    log("register_source('%s'): def.xp must be a number or a function", id)
+    return false
+  end
+  sources[id] = {xp = def.xp, antifarm = def.antifarm, label = def.label, builtin = def.builtin}
+  return true
+end
+
+function register_modifier(id, fn)
+  if type(id) ~= "string" or id == "" or type(fn) ~= "function" then
+    log("register_modifier: bad arguments")
+    return false
+  end
+  if not modifiers[id] then
+    mod_order[#mod_order + 1] = id
+  end
+  modifiers[id] = fn
+  return true
+end
+
+-- Takes off an own source or modifier (the consumer calls it from its on_unload)
+function unregister(id)
+  local found = false
+  if sources[id] and not sources[id].builtin then
+    sources[id] = nil
+    found = true
+  end
+  if modifiers[id] then
+    modifiers[id] = nil
+    for i = #mod_order, 1, -1 do
+      if mod_order[i] == id then
+        table.remove(mod_order, i)
+      end
+    end
+    found = true
+  end
+  return found
+end
+
+function source_label(id)
+  local s = sources[id]
+  return s and s.label or nil
+end
+
+-- Gives experience. amount - the base reward; opts = {key = antifarm key, ctx = for the modifiers, silent = no popup}.
+-- Returns the experience given (after the antifarm, the modifiers and the option "xp multiplier"; 0 - nothing)
+function add_xp(amount, source_id, opts)
+  if not enabled() then
+    return 0
+  end
+  amount = tonumber(amount)
+  if not amount or amount <= 0 then
+    return 0
+  end
+  local d = data()
+  if not d then
+    return 0
+  end
+  opts = opts or {}
+  source_id = source_id or "other"
+  local src = sources[source_id]
+  local full, adef
+  if src and opts.key ~= nil and opt("antifarm") and not antifarm_off_by_mode() then
+    adef = antifarm_params(source_id, src)
+    if adef then
+      full = source_id .. ":" .. tostring(opts.key)
+      farm_cleanup(d)
+      amount = amount * farm_factor(d, full, adef)
+    end
+  end
+  for i = 1, #mod_order do
+    local fn = modifiers[mod_order[i]]
+    if fn then
+      local r = fn(source_id, amount, opts.ctx)
+      if type(r) == "number" and r >= 0 then
+        amount = r
+      end
+    end
+  end
+  amount = amount * (tonumber(opt("xp_mult")) or 100) / 100
+  local given = math.floor(amount + 0.5)
+  if given <= 0 then
+    return 0
+  end
+  if adef then
+    farm_count(d, full, adef)
+  end
+
+  local maxL = max_level()
+  d.xp_total = d.xp_total + given
+  if d.level < maxL then
+    d.xp = d.xp + given
+  end
+  log("xp +%d (%s, key %s): level %d, xp %d", given, source_id, tostring(opts.key), d.level, d.xp)
+  if opt("notify_xp") and not opts.silent then
+    SetHudMsg(strformat(game.translate_string("st_gwd_skills_xp_popup"), given), MSG_SECONDS)
+  end
+  emit("gwd_skills_on_xp", source_id, given, tostring(opts.key or ""))
+
+  -- Level ups: a big reward may give several levels
+  local ups = {}
+  while d.level < maxL and d.xp >= xp_need(d.level) do
+    d.xp = d.xp - xp_need(d.level)
+    d.level = d.level + 1
+    d.points = d.points + points_for_level(d.level)
+    ups[#ups + 1] = d.level
+  end
+  if d.level >= maxL then
+    d.xp = 0
+  end
+  if #ups > 0 then
+    notify_level(d.level, d.points)
+    for _, lv in ipairs(ups) do
+      emit("gwd_skills_on_level_up", lv)
+    end
+    gwd_skills_ui.on_data_changed()
+  end
+  return given
+end
+
+-- Gives the reward of a registered source by its rules: the key is for the antifarm, ctx - for the function of the source
+function award(source_id, key, ctx)
+  if not enabled() then
+    return 0
+  end
+  local src = sources[source_id]
+  if not src then
+    log("award: no source '%s'", tostring(source_id))
+    return 0
+  end
+  local base = src.xp
+  if type(base) == "function" then
+    base = base(ctx)
+  end
+  base = tonumber(base)
+  if not base or base <= 0 then
+    return 0
+  end
+  return add_xp(base, source_id, {key = key, ctx = ctx})
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Ranks of the skills
+------------------------------------------------------------------------------------------------------------------------
+
+-- Can a point be put in the skill: true, or false + a reason ("unknown" | "max" | "engine" | "level" | "requires" |
+-- "points"). ranks / points - a plan of the window (the draft): the ranks and the free points to check against; nil - the
+-- real ones of the save
+function can_invest(skill_id, ranks, points)
+  local def = skill_def(skill_id)
+  local d = data()
+  if not def or not d then
+    return false, "unknown"
+  end
+  ranks = ranks or d.skills
+  points = points or d.points
+  local r = ranks[skill_id] or 0
+  if r >= skill_rank_max(skill_id) then
+    return false, "max"
+  end
+  if def.engine and not gwd_skills_engine.can_use() then
+    return false, "engine"
+  end
+  if d.level < skill_min_level(skill_id, r + 1) then
+    return false, "level"
+  end
+  if not requires_met(skill_id, ranks) then
+    return false, "requires"
+  end
+  if points < skill_cost(skill_id, r + 1) then
+    return false, "points"
+  end
+  return true
+end
+
+-- One step without the refresh (invest and apply_plan refresh once)
+local function invest_step(skill_id)
+  if not can_invest(skill_id) then
+    return false
+  end
+  local d = data()
+  local r = (d.skills[skill_id] or 0) + 1
+  d.points = d.points - skill_cost(skill_id, r)
+  d.skills[skill_id] = r
+  log("skill %s -> rank %d, points left %d", skill_id, r, d.points)
+  emit("gwd_skills_on_skill_up", skill_id, r)
+  return true
+end
+
+function invest(skill_id)
+  if not enabled() then
+    return false
+  end
+  if not invest_step(skill_id) then
+    return false
+  end
+  refresh_all()
+  gwd_skills_ui.on_data_changed()
+  return true
+end
+
+-- Applies a plan of the window: a list of skill ids, one entry per step, in the order the player put them (so every
+-- requirement is met by the steps before it). Stops at the first step that cannot be done. Returns the steps done
+function apply_plan(list)
+  if not enabled() or type(list) ~= "table" then
+    return 0
+  end
+  local done = 0
+  for _, id in ipairs(list) do
+    if not invest_step(id) then
+      log("apply_plan: step %d (%s) cannot be done, stop", done + 1, tostring(id))
+      break
+    end
+    done = done + 1
+  end
+  if done > 0 then
+    refresh_all()
+    gwd_skills_ui.on_data_changed()
+  end
+  return done
+end
+
+-- The price of the reset now (rubles)
+function reset_price()
+  local d = data()
+  if not d then
+    return 0
+  end
+  local base = cfg_num("reset", "price_base", 20000) + cfg_num("reset", "price_per_level", 2000) * d.level
+  return math.floor(base * (cfg_num("reset", "price_growth", 1.25) ^ d.resets))
+end
+
+-- Gives all the points back (the level and the experience stay). The payment is done by the caller (the dialog)
+function reset_skills()
+  local d = data()
+  if not d then
+    return false
+  end
+  d.skills = {}
+  d.points = earned_points(d.level)
+  d.resets = d.resets + 1
+  log("skills reset (%d done), points %d", d.resets, d.points)
+  refresh_all()
+  emit("gwd_skills_on_reset")
+  gwd_skills_ui.on_data_changed()
+  return true
+end
+
+-- Applies the ranks: the modifiers of the actor, the subscriptions of the effects and of the sources
+function refresh_all()
+  gwd_skills_effects.refresh()
+  gwd_skills_integr.sync()
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Helpers of the callbacks and the hooks that are put and taken back by the ranks (shared by the modules)
+------------------------------------------------------------------------------------------------------------------------
+
+local cbs = {} -- name -> fn (registered)
+local hooks = {} -- key -> handle | false (no target)
+local bus_subs = {} -- key -> id
+
+function wire_cb(name, fn, want)
+  if want and not cbs[name] then
+    RegisterScriptCallback(name, fn)
+    cbs[name] = fn
+  elseif not want and cbs[name] then
+    UnregisterScriptCallback(name, cbs[name])
+    cbs[name] = nil
+  end
+end
+
+-- kind: "around" (fn(next, ...)), "before" (fn(...)), "after" (fn(result, ...))
+function wire_hook(key, kind, target, fn, want)
+  if want and hooks[key] == nil then
+    local h
+    -- opts.owner: the hooks are put from sync() outside of on_load, where the owner would be "unknown"
+    local opts = {owner = ADDON_ID}
+    if kind == "around" then
+      h = addons.hook(target, fn, opts)
+    elseif kind == "before" then
+      h = addons.hook_before(target, fn, opts)
+    else
+      h = addons.hook_after(target, fn, opts)
+    end
+    if not h then
+      log("hook '%s' on %s was not set (no such function)", key, target)
+    end
+    hooks[key] = h or false
+  elseif not want and hooks[key] ~= nil then
+    if hooks[key] then
+      addons.unhook(hooks[key])
+    end
+    hooks[key] = nil
+  end
+end
+
+function wire_bus(key, event, fn, want)
+  if want and not bus_subs[key] then
+    bus_subs[key] = event_bus.subscribe(event, fn)
+  elseif not want and bus_subs[key] then
+    event_bus.unsubscribe(bus_subs[key])
+    bus_subs[key] = nil
+  end
+end
+
+-- Takes all of them back (on_unload)
+function wire_clear()
+  for name, fn in pairs(cbs) do
+    UnregisterScriptCallback(name, fn)
+  end
+  cbs = {}
+  for key, h in pairs(hooks) do
+    if h then
+      addons.unhook(h)
+    end
+  end
+  hooks = {}
+  for key, id in pairs(bus_subs) do
+    event_bus.unsubscribe(id)
+  end
+  bus_subs = {}
+end
+
+-- Game seconds from the last call (for the periodic effects); the first call gives 0, a big step is cut
+local last_tick = nil
+function tick_seconds()
+  local now = game.get_game_time()
+  local dt = 0
+  if last_tick then
+    dt = now:diffSec(last_tick)
+    if dt < 0 then
+      dt = 0
+    elseif dt > MAX_DT_SECONDS then
+      dt = MAX_DT_SECONDS
+    end
+  end
+  last_tick = now
+  return dt
+end
+
+function reset_tick()
+  last_tick = nil
+end
+
+function on_unload()
+  sources = {}
+  modifiers = {}
+  mod_order = {}
+  list_cache = {}
+  numlist_cache = {}
+  groups_cache = nil
+  skills_cache = nil
+  skill_order = nil
+  last_tick = nil
+  declared = false
+end

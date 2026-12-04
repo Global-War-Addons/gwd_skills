@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The dialog of the gwd_skills addon: "reset the skills". Connected in [dialogs] (configs\mod_system_gwd_skills.ltx) and added
+     to the info portion global_dialogs (mod_info_portions_gwd_skills.xml): who sees it is decided by the precondition
+     gwd_skills_dialog.can_offer (the leader of the OWN faction, alive, a point is spent).
+     Phrase 0 (player) counts the price in its action (on_ask); the answer of the leader is the first phrase whose precondition
+     is true; the fallback (r_unknown) is always there: without it an error in the action makes the engine fail with
+     "No available phrase to say". Phrase 10 (confirm) pays and resets. Text - only string ids. -->
+<game_dialogs>
+  <dialog id="gwd_skills_reset">
+    <precondition>gwd_skills_dialog.can_offer</precondition>
+    <phrase_list>
+      <phrase id="0">
+        <text>st_gwd_skills_dialog_reset_ask</text>
+        <action>gwd_skills_dialog.on_ask</action>
+        <next>1</next>
+        <next>2</next>
+        <next>3</next>
+      </phrase>
+      <!-- there is enough money: the leader names the terms, the player confirms or backs out -->
+      <phrase id="1">
+        <precondition>gwd_skills_dialog.r_ok</precondition>
+        <text>st_gwd_skills_dialog_reset_quote</text>
+        <next>10</next>
+        <next>11</next>
+      </phrase>
+      <!-- not enough money -->
+      <phrase id="2">
+        <precondition>gwd_skills_dialog.r_money</precondition>
+        <text>st_gwd_skills_dialog_reset_money</text>
+      </phrase>
+      <!-- the fallback: no price was counted (the action of phrase 0 did not run) -->
+      <phrase id="3">
+        <precondition>gwd_skills_dialog.r_unknown</precondition>
+        <text>st_gwd_skills_dialog_reset_unknown</text>
+      </phrase>
+      <phrase id="10">
+        <text>st_gwd_skills_dialog_reset_confirm</text>
+        <action>gwd_skills_dialog.pay</action>
+        <next>20</next>
+      </phrase>
+      <phrase id="11">
+        <text>st_gwd_skills_dialog_reset_cancel</text>
+        <action>gwd_skills_dialog.cancel</action>
+      </phrase>
+      <phrase id="20">
+        <text>st_gwd_skills_dialog_reset_ok</text>
+      </phrase>
+    </phrase_list>
+  </dialog>
+</game_dialogs>

@@ -1,0 +1,225 @@
+-- gwd_skills_main - entry point of the gwd_skills addon: the level of the player and the tree of skills.
+--
+-- The player gets experience for kills, finds, repairs, tasks, captures of smarts, interrogations; with a level he gets
+-- points and puts them in 16 skills (5 steps each, the perks on the 3rd and the 5th). The skills can be reset for money,
+-- but only at the leader of the OWN faction (no leader - no reset). The addon is switched off by default.
+--
+-- The level is NOT the character_rank of the base and does not touch it (decision 11 of the spec). Other addons use the
+-- export "gwd_skills" (build_api below) to give experience, add own sources of it and read the effects, and subscribe the
+-- events gwd_skills_on_xp / _on_level_up / _on_skill_up / _on_reset of event_bus.
+--
+-- Modules:
+--   gwd_skills_main    - this one: the options tab, the key, the export, the console commands, the subscriptions, on_unload;
+--   gwd_skills_xp      - config, save data, levels, sources / modifiers of the experience, ranks, antifarm, wiring helpers;
+--   gwd_skills_effects - what the ranks do (deltas of the modifiers of the actor, hits, trade, medic, ...);
+--   gwd_skills_integr  - the sources of the experience from the events / functions of the base and of the partner addons;
+--   gwd_skills_engine  - the skills that need the new engine (queue 2): the six actor factors (set_actor_factor), their only owner;
+--   gwd_skills_ui      - the window of the skills; gwd_skills_dialog - the reset at the leader.
+--
+-- Files of the base are not replaced. The base is touched in ONE place, by the decision of the developer:
+-- artefact_degradation.degrade_factor (an extension point, 1 = nothing changes) for the "sense" skill.
+-- Save: addons.state "gwd_skills" (version 1). Logs: utils.debug, lines start with [addon:gwd_skills].
+
+local ADDON_ID = "gwd_skills"
+local OPT_TAB_ORDER = 990
+
+local KEY_GROUP = "gwd_skills"
+local KEY_OPEN_ID = "open"
+local KEY_OPEN_DEFAULT = "DIK_K"
+
+local subscribed = false
+
+local function log(fmt, ...)
+  utils.debug("[addon:" .. ADDON_ID .. "] " .. fmt, ...)
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- The API for other addons: addons.export("gwd_skills"); an addon that needs it: load_after = gwd_skills in its addon.ltx
+-- and  local sk = addons.import("gwd_skills")  (nil without the addon: the call is skipped).
+-- With the addon switched off the functions return 0 / false. The closures call the modules at the moment of the call
+-- (the export survives addon_reload of this addon).
+------------------------------------------------------------------------------------------------------------------------
+local function build_api()
+  local function on()
+    return gwd_skills_xp.enabled()
+  end
+  return {
+    -- amount: base experience; source_id: a registered source (or any string); opts = {key = antifarm key, ctx, silent}.
+    -- Returns the experience given after the antifarm, the modifiers and the option "xp multiplier"
+    add_xp = function(amount, source_id, opts)
+      return gwd_skills_xp.add_xp(amount, source_id, opts)
+    end,
+    -- def = {xp = N | fn(ctx) -> N, antifarm = {window_h, decay, floor}, label = string id}
+    register_source = function(id, def)
+      return gwd_skills_xp.register_source(id, def)
+    end,
+    -- Gives the reward of a registered source by its rules; key is for the antifarm
+    award = function(source_id, key, ctx)
+      return gwd_skills_xp.award(source_id, key, ctx)
+    end,
+    -- fn(source_id, amount, ctx) -> amount | 0: a condition or a multiplier of every reward
+    register_modifier = function(id, fn)
+      return gwd_skills_xp.register_modifier(id, fn)
+    end,
+    -- Takes off an own source or modifier (call it from the on_unload of the consumer)
+    unregister = function(id)
+      return gwd_skills_xp.unregister(id)
+    end,
+    level = function()
+      local d = on() and gwd_skills_xp.data()
+      return d and d.level or 0
+    end,
+    xp = function()
+      local d = on() and gwd_skills_xp.data()
+      return d and d.xp or 0
+    end,
+    rank = function(skill_id)
+      return on() and gwd_skills_xp.rank(skill_id) or 0
+    end,
+    has_perk = function(skill_id, n)
+      return on() and gwd_skills_xp.rank(skill_id) >= (n or 3) or false
+    end,
+    -- The number of an effect (see gwd_skills_effects.effect_ids), e.g. "diplomacy_recruit" = 0.10
+    value = function(effect_id)
+      return gwd_skills_effects.value(effect_id)
+    end
+  }
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Options
+------------------------------------------------------------------------------------------------------------------------
+local function register_options()
+  local x = gwd_skills_xp
+  addons.options.register_tab({id = x.OPT_TAB, order = OPT_TAB_ORDER})
+  for _, name in ipairs({"enabled", "xp_mult", "notify_level", "notify_xp", "antifarm", "show_engine_skills"}) do
+    local o = x.OPT[name]
+    local def = {id = x.opt_id(name), typ = o.typ, default = o.default}
+    if o.typ == "track" then
+      def.min = o.min
+      def.max = o.max
+      def.step = o.step
+      def.value_display = true
+    end
+    addons.options.register(x.OPT_TAB, def)
+  end
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Console commands (for testing): gwd_skills_xp <N> gives experience, gwd_skills_info writes the state to the log
+------------------------------------------------------------------------------------------------------------------------
+local function cmd_xp(args)
+  local n = tonumber(args)
+  if not n then
+    SetHudMsg(game.translate_string("st_gwd_skills_cmd_bad_arg"), 3)
+    return
+  end
+  if not gwd_skills_xp.enabled() then
+    SetHudMsg(game.translate_string("st_gwd_skills_off"), 3)
+    return
+  end
+  local given = gwd_skills_xp.add_xp(n, "console", {silent = true})
+  log("console: xp %s -> given %s", tostring(n), tostring(given))
+end
+
+local function cmd_info(args)
+  local d = gwd_skills_xp.data()
+  if d then
+    log("info: level %d, xp %d (total %d), points %d, resets %d, enabled %s", d.level, d.xp, d.xp_total, d.points,
+      d.resets, tostring(gwd_skills_xp.enabled()))
+    for _, id in ipairs(gwd_skills_xp.skill_ids()) do
+      if (d.skills[id] or 0) > 0 then
+        log("info: skill %s rank %d", id, d.skills[id])
+      end
+    end
+  end
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Subscriptions
+------------------------------------------------------------------------------------------------------------------------
+
+-- The first update of the actor (a load, a level change): the save is loaded now. Check the data against the config, put
+-- the modifiers of the actor in full (the fields are from the ltx again), put the subscriptions
+local function on_first_update()
+  gwd_skills_xp.validate()
+  gwd_skills_effects.on_actor_spawn()
+  gwd_skills_integr.sync()
+end
+
+-- The actor is gone (a level change, the main menu): forget what was added to it, close the window
+local function on_net_destroy()
+  gwd_skills_effects.on_actor_gone()
+  gwd_skills_ui.close()
+end
+
+-- An option of this addon changed (the options window or addons.options.set): apply at once
+local function on_option_changed(key, new, old)
+  if type(key) ~= "string" then
+    return
+  end
+  if string.sub(key, 1, #gwd_skills_xp.OPT_TAB + 1) == gwd_skills_xp.OPT_TAB .. ":" then
+    if db.actor then
+      gwd_skills_xp.refresh_all()
+    end
+    gwd_skills_ui.on_data_changed()
+  elseif key == "gwd_companion_extended:gwd_ce_squad_size" and db.actor then
+    -- The companion addon takes over (or gives back) the size of the squad: the seats are handed over at once
+    gwd_skills_effects.apply_seats()
+  end
+end
+
+local function on_key(state)
+  if state == 1 then
+    gwd_skills_ui.toggle()
+  end
+end
+
+-- on_load runs in every Lua state (main menu included): only registrations here, no game yet
+function on_load(ctx)
+  log("on_load: version %s", ctx.version)
+  gwd_skills_xp.init_state(ctx)
+  register_options()
+  gwd_skills_integr.register_sources()
+  addons.export(nil, build_api(), {version = "1.0"})
+  addons.register_key_group({
+    id = KEY_GROUP,
+    title = "st_gwd_skills_key_group",
+    actions = {
+      {id = KEY_OPEN_ID, label = "st_gwd_skills_key_open", key = KEY_OPEN_DEFAULT, fn = on_key}
+    }
+  })
+  addons.register_command("gwd_skills_xp", cmd_xp, "st_gwd_skills_cmd_xp_help")
+  addons.register_command("gwd_skills_info", cmd_info, "st_gwd_skills_cmd_info_help")
+end
+
+-- The engine calls it at the start or the load of a game, BEFORE the save is read (the data is checked in on_first_update)
+function on_game_start()
+  gwd_skills_xp.declare_events()
+  RegisterScriptCallback("actor_on_first_update", on_first_update)
+  RegisterScriptCallback("actor_on_net_destroy", on_net_destroy)
+  RegisterScriptCallback("addon_option_changed", on_option_changed)
+  subscribed = true
+  -- addon_reload in a running game: the actor is already here, nothing will call on_first_update
+  if db.actor then
+    gwd_skills_effects.on_actor_spawn()
+    gwd_skills_integr.sync()
+  end
+end
+
+-- The end of the Lua state or addon_reload: take back everything that was put in the game (the options, the key group, the
+-- export and the dialog are taken by the base together with the addon; the data of the save stays)
+function on_unload(ctx)
+  gwd_skills_ui.shutdown()
+  gwd_skills_effects.shutdown()
+  gwd_skills_xp.wire_clear()
+  if subscribed then
+    UnregisterScriptCallback("actor_on_first_update", on_first_update)
+    UnregisterScriptCallback("actor_on_net_destroy", on_net_destroy)
+    UnregisterScriptCallback("addon_option_changed", on_option_changed)
+    subscribed = false
+  end
+  gwd_skills_dialog.on_unload()
+  gwd_skills_integr.on_unload()
+  gwd_skills_xp.on_unload()
+end

@@ -1,0 +1,459 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Strings of the gwd_skills addon (English). The same ids must be in text\rus and text\eng: there is no fallback to another language.
+  Options: ui_mm_<id of the option> (caption), ui_mm_<id>_hint (hint), the tab: ui_mm_gwd_skills.
+  Skill texts (st_gwd_skills_skill_<id>_desc / _perk3 / _perk5): {key} is a number of [skill_<id>] of
+  configs\gwd_skills\gwd_skills.ltx, {key%} - the same as a share in percent (0.08 -> 8%).
+-->
+<string_table>
+    <string id="ui_mm_gwd_skills">
+        <text>Skills</text>
+    </string>
+    <string id="ui_mm_gwd_skills_enabled">
+        <text>Player level and skills</text>
+    </string>
+    <string id="ui_mm_gwd_skills_enabled_hint">
+        <text>Experience for kills, finds, repairs, tasks, captures and interrogations. Levels give skill points. The skills window is the key of the Controls section (K by default). Off by default.</text>
+    </string>
+    <string id="ui_mm_gwd_skills_xp_mult">
+        <text>Experience multiplier (%)</text>
+    </string>
+    <string id="ui_mm_gwd_skills_xp_mult_hint">
+        <text>Scales all the experience gained, after the antifarm.</text>
+    </string>
+    <string id="ui_mm_gwd_skills_notify_level">
+        <text>News about a new level</text>
+    </string>
+    <string id="ui_mm_gwd_skills_notify_level_hint">
+        <text>Show a news item and a sound on a new level.</text>
+    </string>
+    <string id="ui_mm_gwd_skills_notify_xp">
+        <text>Show "+N experience"</text>
+    </string>
+    <string id="ui_mm_gwd_skills_notify_xp_hint">
+        <text>A popup line on every gain of experience.</text>
+    </string>
+    <string id="ui_mm_gwd_skills_antifarm">
+        <text>Experience antifarm</text>
+    </string>
+    <string id="ui_mm_gwd_skills_antifarm_hint">
+        <text>Rewards for the same kind of target in a row (a faction and a rank, a mutant kind, a smart) fall within a game day.</text>
+    </string>
+    <string id="ui_mm_gwd_skills_show_engine_skills">
+        <text>Show skills of the new game version</text>
+    </string>
+    <string id="ui_mm_gwd_skills_show_engine_skills_hint">
+        <text>On an old game version marksman, gunsmith and stealth are shown in the window with a note and no points can be put in them. Turn it off to hide them completely. On a new version they are ordinary skills.</text>
+    </string>
+    <string id="st_gwd_skills_key_group">
+        <text>Skills</text>
+    </string>
+    <string id="st_gwd_skills_key_open">
+        <text>Skills window</text>
+    </string>
+    <string id="st_gwd_skills_cmd_xp_help">
+        <text>gwd_skills_xp &lt;number&gt; - give skills experience (for testing)</text>
+    </string>
+    <string id="st_gwd_skills_cmd_info_help">
+        <text>gwd_skills_info - write the level, the experience and the skills to the log</text>
+    </string>
+    <string id="st_gwd_skills_cmd_bad_arg">
+        <text>A number is needed: gwd_skills_xp 500</text>
+    </string>
+    <string id="st_gwd_skills_title">
+        <text>Skills</text>
+    </string>
+    <string id="st_gwd_skills_close">
+        <text>Close</text>
+    </string>
+    <string id="st_gwd_skills_hint_reset">
+        <text>Skills can be reset only at the leader of your own faction, for money.</text>
+    </string>
+    <string id="st_gwd_skills_off">
+        <text>Skills are off: turn them on in the options, the "Skills" tab.</text>
+    </string>
+    <string id="st_gwd_skills_xp">
+        <text>%s / %s</text>
+    </string>
+    <string id="st_gwd_skills_xp_max">
+        <text>max</text>
+    </string>
+    <string id="st_gwd_skills_info">
+        <text>Level %s     Experience: %s     Free points: %s</text>
+    </string>
+    <string id="st_gwd_skills_rank_max_short">
+        <text>max</text>
+    </string>
+    <string id="st_gwd_skills_lock_short">
+        <text>lv.%s+</text>
+    </string>
+    <string id="st_gwd_skills_detail_name">
+        <text>%s - rank %s of %s</text>
+    </string>
+    <string id="st_gwd_skills_perk_open">
+        <text>open</text>
+    </string>
+    <string id="st_gwd_skills_perk_closed">
+        <text>closed</text>
+    </string>
+    <string id="st_gwd_skills_perk3">
+        <text>Rank 3 perk (%s): %s</text>
+    </string>
+    <string id="st_gwd_skills_perk5">
+        <text>Rank 5 perk (%s): %s</text>
+    </string>
+    <string id="st_gwd_skills_rank_max">
+        <text>The skill is at its top rank.</text>
+    </string>
+    <string id="st_gwd_skills_next_cost">
+        <text>The next rank costs %s pt.</text>
+    </string>
+    <string id="st_gwd_skills_need_engine">
+        <text>Needs a new version of the game: no points can be put in.</text>
+    </string>
+    <string id="st_gwd_skills_locked_level">
+        <text>The next rank opens at character level %s (now %s).</text>
+    </string>
+    <string id="st_gwd_skills_no_points">
+        <text>Not enough points: %s needed.</text>
+    </string>
+    <string id="st_gwd_skills_group_combat">
+        <text>Combat</text>
+    </string>
+    <string id="st_gwd_skills_group_body">
+        <text>Body</text>
+    </string>
+    <string id="st_gwd_skills_group_survival">
+        <text>Survival</text>
+    </string>
+    <string id="st_gwd_skills_group_craft">
+        <text>Craft</text>
+    </string>
+    <string id="st_gwd_skills_group_social">
+        <text>Social</text>
+    </string>
+    <string id="st_gwd_skills_levelup_news">
+        <text>New level: %s. Free skill points: %s. Open the skills window.</text>
+    </string>
+    <string id="st_gwd_skills_xp_popup">
+        <text>+%s experience</text>
+    </string>
+    <string id="st_gwd_skills_loot_extra">
+        <text>Survival: one more mutant part found.</text>
+    </string>
+    <string id="st_gwd_skills_find_news">
+        <text>Stalker sense: the artefact turned out to be in a better condition.</text>
+    </string>
+    <string id="st_gwd_skills_sniff_news">
+        <text>Stalker sense: the stash held one more thing: %s.</text>
+    </string>
+    <string id="st_gwd_skills_reset_done_news">
+        <text>The skills are reset, the points are back.</text>
+    </string>
+    <string id="st_gwd_skills_dialog_reset_ask">
+        <text>I want to rethink my skills.</text>
+    </string>
+    <string id="st_gwd_skills_dialog_price">
+        <text>The price of a skills reset: %s RU.</text>
+    </string>
+    <string id="st_gwd_skills_dialog_reset_quote">
+        <text>I can retrain you. It costs money, the price is in the message above. Agreed?</text>
+    </string>
+    <string id="st_gwd_skills_dialog_reset_money">
+        <text>You heard the price. Come back when you have the money.</text>
+    </string>
+    <string id="st_gwd_skills_dialog_reset_unknown">
+        <text>Not now. Come back later.</text>
+    </string>
+    <string id="st_gwd_skills_dialog_reset_confirm">
+        <text>Agreed. Here is the money.</text>
+    </string>
+    <string id="st_gwd_skills_dialog_reset_cancel">
+        <text>I changed my mind.</text>
+    </string>
+    <string id="st_gwd_skills_dialog_reset_ok">
+        <text>Deal. Forget the old and learn anew.</text>
+    </string>
+    <string id="st_gwd_skills_src_kill_npc">
+        <text>Killing an enemy</text>
+    </string>
+    <string id="st_gwd_skills_src_kill_mutant">
+        <text>Killing a mutant</text>
+    </string>
+    <string id="st_gwd_skills_src_artefact">
+        <text>First find of an artefact</text>
+    </string>
+    <string id="st_gwd_skills_src_stash">
+        <text>A found stash</text>
+    </string>
+    <string id="st_gwd_skills_src_capture">
+        <text>Capture of a smart</text>
+    </string>
+    <string id="st_gwd_skills_src_owner">
+        <text>A smart became yours</text>
+    </string>
+    <string id="st_gwd_skills_src_repair">
+        <text>Repair</text>
+    </string>
+    <string id="st_gwd_skills_src_task">
+        <text>A completed task</text>
+    </string>
+    <string id="st_gwd_skills_src_interrogate_recruit">
+        <text>Recruiting a prisoner</text>
+    </string>
+    <string id="st_gwd_skills_src_interrogate_ransom">
+        <text>Ransom for a prisoner</text>
+    </string>
+    <string id="st_gwd_skills_src_patch">
+        <text>Turning in patches</text>
+    </string>
+    <string id="st_gwd_skills_skill_marksman_name">
+        <text>Marksman</text>
+    </string>
+    <string id="st_gwd_skills_skill_marksman_desc">
+        <text>Weapon dispersion is {disp_per_rank%} lower and recoil is {recoil_per_rank%} lower per rank.</text>
+    </string>
+    <string id="st_gwd_skills_skill_marksman_perk3">
+        <text>"Steady hand": {perk3_crouch%} less dispersion while crouching.</text>
+    </string>
+    <string id="st_gwd_skills_skill_marksman_perk5">
+        <text>"Sniper": firearm damage to the head +{perk5_head%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_melee_name">
+        <text>Melee</text>
+    </string>
+    <string id="st_gwd_skills_skill_melee_desc">
+        <text>Knife damage +{per_rank%} per rank.</text>
+    </string>
+    <string id="st_gwd_skills_skill_melee_perk3">
+        <text>"Backstab": damage x{perk3_mult} when you hit a target from behind.</text>
+    </string>
+    <string id="st_gwd_skills_skill_melee_perk5">
+        <text>"Hunter": knife damage to mutants +{perk5_mutant%} more.</text>
+    </string>
+    <string id="st_gwd_skills_skill_demolitions_name">
+        <text>Demolitions</text>
+    </string>
+    <string id="st_gwd_skills_skill_demolitions_desc">
+        <text>The damage of your explosions to others +{per_rank%} per rank, your own explosion hurts you {self_per_rank%} less.</text>
+    </string>
+    <string id="st_gwd_skills_skill_demolitions_perk3">
+        <text>Damage from any explosion -{perk3_cut%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_demolitions_perk5">
+        <text>"Sapper": the damage of your explosions +{perk5%} more.</text>
+    </string>
+    <string id="st_gwd_skills_skill_gunsmith_name">
+        <text>Gunsmith</text>
+    </string>
+    <string id="st_gwd_skills_skill_gunsmith_desc">
+        <text>Reload is {reload_per_rank%} faster and weapon change is {draw_per_rank%} faster per rank.</text>
+    </string>
+    <string id="st_gwd_skills_skill_gunsmith_perk3">
+        <text>Weapon repair kits repair {perk3_repair%} better.</text>
+    </string>
+    <string id="st_gwd_skills_skill_gunsmith_perk5">
+        <text>"Weapon mechanic": reload is {perk5_reload%} faster still.</text>
+    </string>
+    <string id="st_gwd_skills_skill_strength_name">
+        <text>Strength</text>
+    </string>
+    <string id="st_gwd_skills_skill_strength_desc">
+        <text>Carry weight and no-slowdown weight +{kg_per_rank} kg per rank.</text>
+    </string>
+    <string id="st_gwd_skills_skill_strength_perk3">
+        <text>+{perk3_kg} kg more.</text>
+    </string>
+    <string id="st_gwd_skills_skill_strength_perk5">
+        <text>Melee damage +{perk5_melee%} (adds to the Melee skill).</text>
+    </string>
+    <string id="st_gwd_skills_skill_endurance_name">
+        <text>Endurance</text>
+    </string>
+    <string id="st_gwd_skills_skill_endurance_desc">
+        <text>Stamina regeneration +{per_rank%} of the base per rank.</text>
+    </string>
+    <string id="st_gwd_skills_skill_endurance_perk3">
+        <text>"Second wind": when stamina is below {perk3_below%}, {perk3_gain%} comes back at once (not more often than every {perk3_cd_min} game minutes).</text>
+    </string>
+    <string id="st_gwd_skills_skill_endurance_perk5">
+        <text>"Adrenaline": a kill restores the stamina completely.</text>
+    </string>
+    <string id="st_gwd_skills_skill_athletics_name">
+        <text>Athletics</text>
+    </string>
+    <string id="st_gwd_skills_skill_athletics_desc">
+        <text>Run faster by {run_per_rank%}, sprint by {sprint_per_rank%} per rank.</text>
+    </string>
+    <string id="st_gwd_skills_skill_athletics_perk3">
+        <text>Higher jump: +{perk3_jump%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_athletics_perk5">
+        <text>Fall damage -{perk5_fall%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_toughness_name">
+        <text>Toughness</text>
+    </string>
+    <string id="st_gwd_skills_skill_toughness_desc">
+        <text>Incoming damage from bullets, wounds and strikes -{per_rank%} per rank.</text>
+    </string>
+    <string id="st_gwd_skills_skill_toughness_perk3">
+        <text>Bleeding heals faster.</text>
+    </string>
+    <string id="st_gwd_skills_skill_toughness_perk5">
+        <text>With a {perk5_chance%} chance a strong hit (over {perk5_threshold%} of power) is cut to x{perk5_mult}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_survival_name">
+        <text>Survival</text>
+    </string>
+    <string id="st_gwd_skills_skill_survival_desc">
+        <text>Hunger is {hunger_per_rank%} weaker per rank, radiation is removed faster.</text>
+    </string>
+    <string id="st_gwd_skills_skill_survival_perk3">
+        <text>Butchering: with a {perk3_chance%} chance a mutant gives one more part.</text>
+    </string>
+    <string id="st_gwd_skills_skill_survival_perk5">
+        <text>Incoming radiation -{perk5_rad%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_medic_name">
+        <text>Medic</text>
+    </string>
+    <string id="st_gwd_skills_skill_medic_desc">
+        <text>Medkits and bandages heal {per_rank%} more per rank.</text>
+    </string>
+    <string id="st_gwd_skills_skill_medic_perk3">
+        <text>Health slowly regenerates by itself.</text>
+    </string>
+    <string id="st_gwd_skills_skill_medic_perk5">
+        <text>"Field surgeon": a medkit heals the companions within {perk5_radius} m too (+{perk5_companion%} health).</text>
+    </string>
+    <string id="st_gwd_skills_skill_sense_name">
+        <text>Stalker sense</text>
+    </string>
+    <string id="st_gwd_skills_skill_sense_desc">
+        <text>Artefacts on the belt degrade {degrade_per_rank%} slower, anomaly damage -{anomaly_per_rank%} per rank.</text>
+    </string>
+    <string id="st_gwd_skills_skill_sense_perk3">
+        <text>"Find": on the first pick of an artefact a {perk3_chance%} chance to improve its condition by {perk3_cond%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_sense_perk5">
+        <text>"Sniff": on opening a stash a {perk5_chance%} chance to find one more item.</text>
+    </string>
+    <string id="st_gwd_skills_skill_mechanic_name">
+        <text>Mechanic</text>
+    </string>
+    <string id="st_gwd_skills_skill_mechanic_desc">
+        <text>A repair gives +{repair_per_rank%} more condition per rank.</text>
+    </string>
+    <string id="st_gwd_skills_skill_mechanic_perk3">
+        <text>The condition bonus after a repair is x{perk3_repair_mult}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_mechanic_perk5">
+        <text>The condition bonus after a repair is x{perk5_repair_mult} (instead of the rank 3 perk).</text>
+    </string>
+    <string id="st_gwd_skills_skill_trade_name">
+        <text>Trade</text>
+    </string>
+    <string id="st_gwd_skills_skill_trade_desc">
+        <text>Buying is {buy_per_rank%} cheaper, selling is {sell_per_rank%} dearer per rank.</text>
+    </string>
+    <string id="st_gwd_skills_skill_trade_perk3">
+        <text>Faction patches bring {perk3_patches%} more money (when gwd_patches is installed).</text>
+    </string>
+    <string id="st_gwd_skills_skill_trade_perk5">
+        <text>At the traders of your own faction buying is {perk5_own_trader%} cheaper still.</text>
+    </string>
+    <string id="st_gwd_skills_skill_leadership_name">
+        <text>Leadership</text>
+    </string>
+    <string id="st_gwd_skills_skill_leadership_desc">
+        <text>Companions take {per_rank%} less damage per rank.</text>
+    </string>
+    <string id="st_gwd_skills_skill_leadership_perk3">
+        <text>+{perk3_seats} seat in the squad.</text>
+    </string>
+    <string id="st_gwd_skills_skill_leadership_perk5">
+        <text>+{perk5_seats} more seat in the squad. A discount on hiring squads comes in later versions.</text>
+    </string>
+    <string id="st_gwd_skills_skill_diplomacy_name">
+        <text>Diplomacy</text>
+    </string>
+    <string id="st_gwd_skills_skill_diplomacy_desc">
+        <text>Goodwill of factions grows {up_per_rank%} faster and falls {down_per_rank%} slower per rank.</text>
+    </string>
+    <string id="st_gwd_skills_skill_diplomacy_perk3">
+        <text>Recruiting prisoners: +{perk3_recruit%} to the chance (needs gwd_prisoners).</text>
+    </string>
+    <string id="st_gwd_skills_skill_diplomacy_perk5">
+        <text>Fine for looting -{perk5_lootfine%} (needs gwd_loot_claim).</text>
+    </string>
+    <string id="st_gwd_skills_skill_stealth_name">
+        <text>Stealth</text>
+    </string>
+    <string id="st_gwd_skills_skill_stealth_desc">
+        <text>You are harder to notice ({vis_per_rank%} per rank) and to hear (steps and items, {noise_per_rank%} per rank).</text>
+    </string>
+    <string id="st_gwd_skills_skill_stealth_perk3">
+        <text>Crouching makes you {perk3_crouch%} harder to notice.</text>
+    </string>
+    <string id="st_gwd_skills_skill_stealth_perk5">
+        <text>The witnesses of looting see {perk5_witness%} nearer (needs gwd_loot_claim).</text>
+    </string>
+    <string id="st_gwd_skills_apply">
+        <text>Apply</text>
+    </string>
+    <string id="st_gwd_skills_clear">
+        <text>Clear plan</text>
+    </string>
+    <string id="st_gwd_skills_info_plan">
+        <text>Level %s     Experience: %s     Free points: %s (planned: %s)</text>
+    </string>
+    <string id="st_gwd_skills_detail_cap">
+        <text>%s - mastery (%s)</text>
+    </string>
+    <string id="st_gwd_skills_req_item">
+        <text>%s %s</text>
+    </string>
+    <string id="st_gwd_skills_requires">
+        <text>Requires: %s</text>
+    </string>
+    <string id="st_gwd_skills_planned">
+        <text>Planned: +%s. Press "Apply" to learn it.</text>
+    </string>
+    <string id="st_gwd_skills_minus_blocked">
+        <text>Cannot take it back: another skill of the plan needs this step.</text>
+    </string>
+    <string id="st_gwd_skills_locked_requires">
+        <text>Meet the requirements first.</text>
+    </string>
+    <string id="st_gwd_skills_skill_veteran_name">
+        <text>Veteran</text>
+    </string>
+    <string id="st_gwd_skills_skill_veteran_desc">
+        <text>Below {low_hp%} health the incoming damage is {low_hp_cut%} lower. Firearm damage is {fire_dmg%} higher.</text>
+    </string>
+    <string id="st_gwd_skills_skill_ghost_name">
+        <text>Ghost</text>
+    </string>
+    <string id="st_gwd_skills_skill_ghost_desc">
+        <text>A knife hit on a target that does not see you is {unseen_melee%} stronger. Sprint is {sprint%} faster.</text>
+    </string>
+    <string id="st_gwd_skills_skill_surgeon_name">
+        <text>Field surgeon</text>
+    </string>
+    <string id="st_gwd_skills_skill_surgeon_desc">
+        <text>Medical items heal {heal%} more and stop the bleeding.</text>
+    </string>
+    <string id="st_gwd_skills_skill_jack_name">
+        <text>Jack of all trades</text>
+    </string>
+    <string id="st_gwd_skills_skill_jack_desc">
+        <text>A repair gives {repair%} more condition. Buying is {buy%} cheaper, selling {sell%} dearer.</text>
+    </string>
+    <string id="st_gwd_skills_skill_commander_name">
+        <text>Commander</text>
+    </string>
+    <string id="st_gwd_skills_skill_commander_desc">
+        <text>Companions take another {companion%} less damage. {seats} more seat in the squad.</text>
+    </string>
+</string_table>

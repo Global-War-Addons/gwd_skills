@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The window of the skills (gwd_skills_ui.script). Only templates: the script places and sizes every control itself
+  (the layout is in 4:3 units of 1024x768, the x and the widths are squeezed by the aspect of the screen around the
+  middle), so ui_gwd_skills.xml and ui_gwd_skills_16.xml are the same. Keep the two files in step.
+  The texts are set by the script (strings of the addon, st_gwd_skills_*.xml); there is no literal text here.
+  Textures: ui\gwd_skills\ (px - plain white, tinted; tile - the plate of a skill, its light frame takes the color of the
+  state; glow - behind the chosen skill; icon_<id> - the white glyphs of game-icons.net, CC BY 3.0, see README;
+  plus / minus - the small buttons, 3 states + disabled). The big buttons are the menu buttons of the base
+  (ui\gw_new_game\menu_back*, as in ui_gw_spawner.xml), the glow is animated by utils.update_menu_button_effects.
+-->
+<w>
+	<px x="0" y="0" width="8" height="8" stretch="1">
+		<texture>ui\gwd_skills\px</texture>
+	</px>
+	<tile x="0" y="0" width="64" height="64" stretch="1">
+		<texture>ui\gwd_skills\tile</texture>
+	</tile>
+	<glow x="0" y="0" width="64" height="64" stretch="1">
+		<texture>ui\gwd_skills\glow</texture>
+	</glow>
+	<icon x="0" y="0" width="64" height="64" stretch="1">
+		<texture>ui\gwd_skills\icon_marksman</texture>
+	</icon>
+	<hit x="0" y="0" width="64" height="64"/>
+	<btn_plus x="0" y="0" width="20" height="20" stretch="1">
+		<texture>ui\gwd_skills\plus</texture>
+	</btn_plus>
+	<btn_minus x="0" y="0" width="20" height="20" stretch="1">
+		<texture>ui\gwd_skills\minus</texture>
+	</btn_minus>
+
+	<title x="0" y="0" width="300" height="34">
+		<text font="graffiti32" r="229" g="218" b="194" align="c" vert_align="c"/>
+	</title>
+	<info x="0" y="0" width="300" height="22">
+		<text font="letterica16" r="224" g="219" b="205" align="c" vert_align="c"/>
+	</info>
+	<header x="0" y="0" width="190" height="22">
+		<text font="letterica18" r="244" g="214" b="150" align="c" vert_align="c"/>
+	</header>
+	<cost x="0" y="0" width="24" height="20">
+		<text font="letterica16" r="224" g="219" b="205" align="c" vert_align="c"/>
+	</cost>
+	<dname x="0" y="0" width="300" height="24">
+		<text font="letterica18" r="255" g="226" b="150" align="l" vert_align="c"/>
+	</dname>
+	<dtext x="0" y="0" width="300" height="120">
+		<text font="letterica16" r="224" g="219" b="205" align="l" vert_align="t" complex_mode="1"/>
+	</dtext>
+	<hint x="0" y="0" width="300" height="20">
+		<text font="letterica16" r="150" g="148" b="140" align="c" vert_align="c"/>
+	</hint>
+
+	<menu_button x="0" y="0" width="120" height="28"/>
+	<menu_button_layers>
+		<frame x="0" y="0" width="10" height="10" stretch="1">
+			<texture x="0" y="0" width="272" height="60">ui\gw_new_game\menu_back</texture>
+		</frame>
+		<focus x="0" y="0" width="10" height="10" stretch="1">
+			<texture x="0" y="0" width="272" height="60">ui\gw_new_game\menu_back_focus</texture>
+		</focus>
+		<label x="0" y="0" width="10" height="10">
+			<text font="letterica18" align="c" vert_align="c" r="224" g="219" b="205"/>
+		</label>
+	</menu_button_layers>
+</w>

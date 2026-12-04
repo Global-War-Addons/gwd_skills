@@ -1,0 +1,779 @@
+-- gwd_skills_ui - the window of the skills: a tree of icons over the whole screen.
+--
+-- The branches (the groups of the config) are columns, the tiers are rows (tier 1 on top, the capstones of tier 3 at the
+-- bottom). Every skill is a square icon with the pips of its rank and the buttons "-" / "+" under it; the lines join a
+-- skill to the skills of its branch it requires (lit when the requirement is met). A requirement of another branch is
+-- shown in the description and by the glow of the required icons when the skill is chosen or under the cursor.
+--
+-- "+" / "-" make a PLAN (a draft): nothing is spent until "Apply" (gwd_skills_xp.apply_plan, the steps go in the order
+-- they were put, so every requirement is met by the steps before it). "-" takes back only a planned step, and only when
+-- no other planned step needs it. "Clear" drops the plan; closing the window drops it too.
+--
+-- A CUIScriptWnd over the whole screen (templates: configs\ui\ui_gwd_skills.xml / _16.xml). The layout is in 4:3 units
+-- of 1024x768; on a wide screen the x and the widths are squeezed around the middle (place()). Opened by the key of the
+-- addon (Options > Controls, default K) with ShowDialog; closed by Esc, the key, the button, the death or the destroy of
+-- the actor and on_unload. The data is read from gwd_skills_xp, nothing is stored here.
+-- Logs: utils.debug, lines start with [addon:gwd_skills].
+
+local XML_FILE = "ui_gwd_skills.xml"
+local WND_NAME = "gwd_skills_wnd"
+local KEY_ACTION = "gwd_skills.open" -- "<group>.<action>" registered in gwd_skills_main
+local ICON_PATH = "ui\\gwd_skills\\icon_"
+
+-- The layout (4:3 units)
+local COL_X0 = 22 -- the left edge of the first branch
+local COL_W = 196 -- the width of a branch
+local SLOT_DX = 44 -- the centers of the slots 1 / 2 from the center of the branch
+local TILE = 64
+local TIER_Y = {128, 254, 380}
+local HEADER_Y = 98
+local CELL_H = 96 -- the tile, the pips and the buttons
+local PIP_W, PIP_H, PIP_GAP = 10, 4, 3
+local BTN = 20
+local COST_W = 44 -- the cell between "-" and "+" (fits "lv.20"); the two slots of a branch keep a small gap
+local LINE_W = 2
+local LINE_GAP = 14 -- the horizontal part of a line is this far above the child
+local DESC_Y = 490
+local BUTTONS_Y = 674
+local BUTTON_W, BUTTON_H = 180, 40
+
+-- Colors (a, r, g, b)
+local C_BG = {215, 8, 8, 10}
+local C_PANEL = {150, 0, 0, 0}
+local C_RULE = {150, 150, 120, 80}
+local C_BAR_BG = {150, 70, 66, 60}
+local C_BAR = {255, 255, 200, 90}
+local C_LINE_ON = {230, 240, 190, 90}
+local C_LINE_OFF = {170, 80, 78, 74}
+local C_PIP_ON = {255, 255, 205, 90}
+local C_PIP_PLAN = {255, 140, 215, 130}
+local C_PIP_OFF = {160, 80, 80, 80}
+local C_GLOW_SEL = {200, 255, 205, 90}
+local C_GLOW_REQ = {170, 110, 170, 235}
+local C_GOLD = {255, 255, 226, 150}
+local C_DIM = {255, 125, 120, 112}
+local C_BAD = {255, 235, 95, 80}
+-- the tile (its frame) and the icon by the state
+local STATE = {
+  max = {tile = {255, 255, 200, 90}, icon = {255, 255, 226, 150}},
+  learned = {tile = {255, 215, 165, 80}, icon = {255, 250, 215, 150}},
+  plan = {tile = {255, 140, 215, 130}, icon = {255, 200, 240, 190}},
+  open = {tile = {255, 160, 152, 135}, icon = {255, 224, 219, 205}},
+  locked = {tile = {200, 75, 73, 70}, icon = {190, 105, 102, 96}}
+}
+-- the colors of the requirements in the description (complex text)
+local TC_OK = "%c[255,140,215,130]"
+local TC_BAD = "%c[255,235,95,80]"
+local TC_DEF = "%c[default]"
+
+local wnd = nil -- the open window or nil
+-- The key of the window closes it only after this time (time_global): see open()
+local KEY_CLOSE_GUARD_MS = 300
+local key_close_after = 0
+
+local function tr(id)
+  return game.translate_string(id)
+end
+
+local function argb(c)
+  return GetARGB(c[1], c[2], c[3], c[4])
+end
+
+local function log(fmt, ...)
+  utils.debug("[addon:gwd_skills] ui: " .. fmt, ...)
+end
+
+-- UI width units per unit of height: the UI is 1024 x 768 stretched over the screen, a wide screen stretches the width
+-- (the same rule as the other windows of the addons)
+local function aspect_k()
+  local dev = device()
+  if not dev or not dev.width or not dev.height or dev.height == 0 then
+    return 1
+  end
+  return math.min(1, (1024 / 768) / (dev.width / dev.height))
+end
+
+-- Texts of a skill with the numbers of the config: {key} - the number, {key%} - the share in percent (0.08 -> 8%)
+local function fmt_skill(text, skill_id)
+  return (string.gsub(text, "{([%w_]+)(%%?)}", function(key, pct)
+    local v = gwd_skills_xp.sk(skill_id, key, nil)
+    if v == nil then
+      return "?"
+    end
+    if pct == "%" then
+      return tostring(math.floor(v * 100 + 0.5)) .. "%"
+    end
+    return string.format("%g", v)
+  end))
+end
+
+local function skill_name(id)
+  return tr("st_gwd_skills_skill_" .. id .. "_name")
+end
+
+-- Plays a plan from the ranks of the save: the ranks and the free points after it, or nil when a step cannot be done
+local function simulate(plan)
+  local x = gwd_skills_xp
+  local d = x.data()
+  if not d then
+    return nil
+  end
+  local ranks = {}
+  for id, r in pairs(d.skills) do
+    ranks[id] = r
+  end
+  local points = d.points
+  for _, id in ipairs(plan) do
+    if not x.can_invest(id, ranks, points) then
+      return nil
+    end
+    local r = (ranks[id] or 0) + 1
+    points = points - x.skill_cost(id, r)
+    ranks[id] = r
+  end
+  return ranks, points
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- The window
+------------------------------------------------------------------------------------------------------------------------
+
+class "gwd_skills_wnd"(CUIScriptWnd)
+
+function gwd_skills_wnd:__init()
+  super()
+  self:SetWindowName(WND_NAME)
+  self:SetWndRect(Frect():set(0, 0, 1024, 768))
+  self:SetAutoDelete(true)
+  self:Enable(true)
+  self.k = aspect_k()
+  self.nodes = {} -- id -> the controls and the place of a skill
+  self.order = {} -- the ids in the order of the config
+  self.links = {} -- the lines: {child, parent, rank, parts}
+  self.menu_buttons = {} -- the layers of the big buttons (utils.update_menu_button_effects)
+  self.plan = {} -- the planned steps (skill ids)
+  self.selected = nil
+  self.hover = nil
+  self.msg = nil -- a one-time line of the description (a refused "-")
+  self.n = 0
+
+  local xml = CScriptXmlInit()
+  xml:ParseFile(XML_FILE)
+  self.xml = xml
+  self:build()
+  self:refresh()
+end
+
+function gwd_skills_wnd:__finalize()
+end
+
+-- x and width of the 4:3 layout on this screen: squeezed around the middle
+function gwd_skills_wnd:X(x)
+  return 512 + (x - 512) * self.k
+end
+
+function gwd_skills_wnd:place(w, x, y, width, height)
+  w:SetWndPos(vector2():set(self:X(x), y))
+  w:SetWndSize(vector2():set(width * self.k, height))
+  return w
+end
+
+function gwd_skills_wnd:name()
+  self.n = self.n + 1
+  return "gwd_sk_" .. self.n
+end
+
+function gwd_skills_wnd:px(x, y, w, h, color)
+  local s = self.xml:InitStatic("px", self)
+  self:place(s, x, y, w, h)
+  s:SetTextureColor(argb(color))
+  return s
+end
+
+function gwd_skills_wnd:text(tpl, x, y, w, h, text)
+  local s = self.xml:InitStatic(tpl, self)
+  self:place(s, x, y, w, h)
+  if text then
+    s:TextControl():SetText(text)
+  end
+  return s
+end
+
+-- A button of the menu style (as kit:button of ui_gw_spawner): a CUIButton that catches the cursor, over it the frame,
+-- the glow and the caption; the glow is animated in Update
+function gwd_skills_wnd:menu_button(text_id, x, y, w, h, fn)
+  local xml = self.xml
+  local b = xml:InitButton("menu_button", self)
+  self:place(b, x, y, w, h)
+  local layers = {button = b, mouse = false, focused = false}
+  for _, layer in ipairs({"frame", "focus", "label"}) do
+    local s = xml:InitStatic("menu_button_layers:" .. layer, b)
+    s:Enable(false) -- the layers must not take the cursor from the button
+    s:SetWndPos(vector2():set(0, 0))
+    s:SetWndSize(vector2():set(w * self.k, h))
+    layers[layer] = s
+  end
+  layers.label:TextControl():SetText(tr(text_id))
+  local name = self:name()
+  self:Register(b, name)
+  self:AddCallback(name, ui_events.STATIC_FOCUS_RECEIVED, function()
+    layers.mouse = true
+    layers.focused = true
+  end, self)
+  self:AddCallback(name, ui_events.STATIC_FOCUS_LOST, function()
+    layers.mouse = false
+    layers.focused = false
+    layers.pressed_at = nil
+  end, self)
+  self:AddCallback(name, ui_events.BUTTON_DOWN, function()
+    layers.pressed_at = time_global_async()
+  end, self)
+  self:AddCallback(name, ui_events.BUTTON_CLICKED, fn, self)
+  self.menu_buttons[#self.menu_buttons + 1] = layers
+  return b
+end
+
+-- The center x of a slot of a branch (4:3 units)
+local function slot_cx(col, slot)
+  local cx = COL_X0 + (col - 1) * COL_W + COL_W / 2
+  if slot == 1 then
+    return cx - SLOT_DX
+  elseif slot == 2 then
+    return cx + SLOT_DX
+  end
+  return cx
+end
+
+-- The places of the skills and the lines between them (no controls yet)
+function gwd_skills_wnd:layout()
+  local x = gwd_skills_xp
+  for col, g in ipairs(x.groups()) do
+    for _, id in ipairs(g.skills) do
+      local def = x.skill_def(id)
+      local tier = math.max(1, math.min(#TIER_Y, def.tier))
+      self.nodes[id] = {id = id, col = col, group = g.id, tier = tier, slot = def.slot, cx = slot_cx(col, def.slot),
+        y = TIER_Y[tier]}
+      self.order[#self.order + 1] = id
+    end
+  end
+  -- A line joins a skill to a requirement of its own branch when no skill of a tier between them stands in the way
+  for _, id in ipairs(self.order) do
+    local n = self.nodes[id]
+    for _, req in ipairs(x.requires(id)) do
+      local p = self.nodes[req.id]
+      if p and p.col == n.col and p.tier < n.tier then
+        local blocked = false
+        for _, other in pairs(self.nodes) do
+          if other.col == n.col and other.tier > p.tier and other.tier < n.tier and other.slot == p.slot then
+            blocked = true
+          end
+        end
+        if not blocked then
+          self.links[#self.links + 1] = {child = id, parent = req.id, rank = req.rank}
+        end
+      end
+    end
+  end
+end
+
+function gwd_skills_wnd:build()
+  local x = gwd_skills_xp
+  local xml = self.xml
+  self:layout()
+
+  -- the dark screen, the title, the level, the bar
+  local bg = xml:InitStatic("px", self)
+  bg:SetWndPos(vector2():set(0, 0))
+  bg:SetWndSize(vector2():set(1024, 768))
+  bg:SetTextureColor(argb(C_BG))
+  self.title = self:text("title", 212, 12, 600, 34, tr("st_gwd_skills_title"))
+  self.info = self:text("info", 162, 48, 700, 22)
+  self.bar_bg = self:px(312, 73, 400, 5, C_BAR_BG)
+  self.bar = self:px(312, 73, 400, 5, C_BAR)
+
+  -- the captions of the branches
+  for col, g in ipairs(x.groups()) do
+    self:text("header", COL_X0 + (col - 1) * COL_W + 3, HEADER_Y, COL_W - 6, 22, tr("st_gwd_skills_group_" .. g.id))
+  end
+
+  -- the lines: down from the parent, across, down to the child (under the tiles)
+  for _, l in ipairs(self.links) do
+    local c, p = self.nodes[l.child], self.nodes[l.parent]
+    local y0 = p.y + CELL_H
+    local ym = c.y - LINE_GAP
+    local half = LINE_W / 2
+    l.parts = {self:px(p.cx - half, y0, LINE_W, ym - y0 + half, C_LINE_OFF)}
+    if math.abs(p.cx - c.cx) > 0.5 then
+      local x0 = math.min(p.cx, c.cx) - half
+      l.parts[#l.parts + 1] = self:px(x0, ym - half, math.abs(p.cx - c.cx) + LINE_W, LINE_W, C_LINE_OFF)
+    end
+    l.parts[#l.parts + 1] = self:px(c.cx - half, ym - half, LINE_W, c.y - ym + half, C_LINE_OFF)
+  end
+
+  -- the skills
+  for _, id in ipairs(self.order) do
+    local n = self.nodes[id]
+    local tx = n.cx - TILE / 2
+    n.glow = xml:InitStatic("glow", self)
+    self:place(n.glow, tx - 14, n.y - 14, TILE + 28, TILE + 28)
+    n.tile = xml:InitStatic("tile", self)
+    self:place(n.tile, tx, n.y, TILE, TILE)
+    n.icon = xml:InitStatic("icon", self)
+    n.icon:InitTexture(ICON_PATH .. id)
+    n.icon:SetStretchTexture(true)
+    self:place(n.icon, tx + 4, n.y + 4, TILE - 8, TILE - 8)
+    n.hit = xml:InitButton("hit", self)
+    self:place(n.hit, tx, n.y, TILE, TILE)
+    local hit_name = self:name()
+    self:Register(n.hit, hit_name)
+    self:AddCallback(hit_name, ui_events.BUTTON_CLICKED, function()
+      self:select(id)
+    end, self)
+    self:AddCallback(hit_name, ui_events.STATIC_FOCUS_RECEIVED, function()
+      self:set_hover(id)
+    end, self)
+    self:AddCallback(hit_name, ui_events.STATIC_FOCUS_LOST, function()
+      if self.hover == id then
+        self:set_hover(nil)
+      end
+    end, self)
+
+    -- the pips of the rank, centered under the tile
+    local max = x.skill_rank_max(id)
+    local pw = max * PIP_W + (max - 1) * PIP_GAP
+    n.pips = {}
+    for i = 1, max do
+      n.pips[i] = self:px(n.cx - pw / 2 + (i - 1) * (PIP_W + PIP_GAP), n.y + TILE + 4, PIP_W, PIP_H, C_PIP_OFF)
+    end
+
+    -- "-", the cost of the next step, "+"
+    local by = n.y + TILE + 12
+    n.minus = xml:Init3tButton("btn_minus", self)
+    self:place(n.minus, n.cx - COST_W / 2 - BTN, by, BTN, BTN)
+    n.cost = self:text("cost", n.cx - COST_W / 2, by, COST_W, BTN)
+    n.plus = xml:Init3tButton("btn_plus", self)
+    self:place(n.plus, n.cx + COST_W / 2, by, BTN, BTN)
+    local minus_name, plus_name = self:name(), self:name()
+    self:Register(n.minus, minus_name)
+    self:Register(n.plus, plus_name)
+    self:AddCallback(minus_name, ui_events.BUTTON_CLICKED, function()
+      self:on_minus(id)
+    end, self)
+    self:AddCallback(plus_name, ui_events.BUTTON_CLICKED, function()
+      self:on_plus(id)
+    end, self)
+  end
+
+  -- the description, the buttons, the hint
+  self:px(60, DESC_Y - 6, 904, 1, C_RULE)
+  self:px(60, DESC_Y, 904, 170, C_PANEL)
+  self.dname = self:text("dname", 76, DESC_Y + 6, 872, 24)
+  self.dtext = self:text("dtext", 76, DESC_Y + 32, 872, 134)
+  self.dtext:SetTextComplexMode(true)
+  local bx = 512 - (3 * BUTTON_W + 2 * 20) / 2
+  self.btn_apply = self:menu_button("st_gwd_skills_apply", bx, BUTTONS_Y, BUTTON_W, BUTTON_H, self.OnApply)
+  self.btn_clear = self:menu_button("st_gwd_skills_clear", bx + BUTTON_W + 20, BUTTONS_Y, BUTTON_W, BUTTON_H,
+    self.OnClear)
+  self:menu_button("st_gwd_skills_close", bx + 2 * (BUTTON_W + 20), BUTTONS_Y, BUTTON_W, BUTTON_H, self.OnClose)
+  self:text("hint", 112, BUTTONS_Y + BUTTON_H + 8, 800, 20, tr("st_gwd_skills_hint_reset"))
+
+  self.selected = self.order[1]
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- The plan
+------------------------------------------------------------------------------------------------------------------------
+
+-- The ranks and the points with the plan (the plan is dropped when it cannot be played any more: a reset, a config change)
+function gwd_skills_wnd:update_view()
+  local ranks, points = simulate(self.plan)
+  if not ranks then
+    if #self.plan > 0 then
+      log("the plan cannot be played any more, dropped")
+    end
+    self.plan = {}
+    ranks, points = simulate(self.plan)
+  end
+  self.view_ranks = ranks or {}
+  self.view_points = points or 0
+  self.planned = {}
+  for _, id in ipairs(self.plan) do
+    self.planned[id] = (self.planned[id] or 0) + 1
+  end
+end
+
+function gwd_skills_wnd:view_rank(id)
+  return self.view_ranks[id] or 0
+end
+
+function gwd_skills_wnd:can_plan(id)
+  return gwd_skills_xp.can_invest(id, self.view_ranks, self.view_points)
+end
+
+function gwd_skills_wnd:on_plus(id)
+  self.selected = id
+  self.msg = nil
+  if gwd_skills_xp.enabled() and self:can_plan(id) then
+    self.plan[#self.plan + 1] = id
+  end
+  self:refresh()
+end
+
+-- Takes back the last planned step of the skill when no other planned step needs it
+function gwd_skills_wnd:on_minus(id)
+  self.selected = id
+  self.msg = nil
+  for i = #self.plan, 1, -1 do
+    if self.plan[i] == id then
+      local rest = {}
+      for j, v in ipairs(self.plan) do
+        if j ~= i then
+          rest[#rest + 1] = v
+        end
+      end
+      if simulate(rest) then
+        self.plan = rest
+      else
+        self.msg = tr("st_gwd_skills_minus_blocked")
+      end
+      break
+    end
+  end
+  self:refresh()
+end
+
+function gwd_skills_wnd:OnApply()
+  if #self.plan == 0 then
+    return
+  end
+  local plan = self.plan
+  self.plan = {}
+  local done = gwd_skills_xp.apply_plan(plan)
+  log("apply: %d of %d step(s)", done, #plan)
+  -- apply_plan repaints through on_data_changed; nothing done - repaint here
+  self:refresh()
+end
+
+function gwd_skills_wnd:OnClear()
+  self.plan = {}
+  self.msg = nil
+  self:refresh()
+end
+
+function gwd_skills_wnd:OnClose()
+  close()
+end
+
+function gwd_skills_wnd:select(id)
+  self.selected = id
+  self.msg = nil
+  self:refresh()
+end
+
+function gwd_skills_wnd:set_hover(id)
+  self.hover = id
+  self:refresh_marks()
+  self:refresh_detail()
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Painting
+------------------------------------------------------------------------------------------------------------------------
+
+function gwd_skills_wnd:refresh_header()
+  local x = gwd_skills_xp
+  local d = x.data()
+  if not (x.enabled() and d) then
+    self.info:TextControl():SetText(tr("st_gwd_skills_off"))
+    self.bar:SetWndSize(vector2():set(0, self.bar:GetHeight()))
+    return
+  end
+  local need = x.xp_need(d.level)
+  local at_max = d.level >= x.max_level()
+  local xp_text = at_max and tr("st_gwd_skills_xp_max") or strformat(tr("st_gwd_skills_xp"), d.xp, need)
+  local info
+  if #self.plan > 0 then
+    info = strformat(tr("st_gwd_skills_info_plan"), d.level, xp_text, self.view_points, d.points - self.view_points)
+  else
+    info = strformat(tr("st_gwd_skills_info"), d.level, xp_text, d.points)
+  end
+  self.info:TextControl():SetText(info)
+  local frac = at_max and 1 or math.min(1, d.xp / need)
+  self.bar:SetWndSize(vector2():set(self.bar_bg:GetWidth() * frac, self.bar:GetHeight()))
+end
+
+-- The cell between "-" and "+": the cost of the next step or why it is closed
+local function cost_text(id, rank, max, reason)
+  local x = gwd_skills_xp
+  if rank >= max then
+    return tr("st_gwd_skills_rank_max_short")
+  end
+  if reason == "engine" or reason == "requires" then
+    return "--"
+  end
+  if reason == "level" then
+    return strformat(tr("st_gwd_skills_lock_short"), x.skill_min_level(id, rank + 1))
+  end
+  return tostring(x.skill_cost(id, rank + 1))
+end
+
+function gwd_skills_wnd:refresh_nodes()
+  local x = gwd_skills_xp
+  local on = x.enabled()
+  local show_engine = x.opt("show_engine_skills") ~= false
+  local engine_ok = gwd_skills_engine.can_use()
+  for _, id in ipairs(self.order) do
+    local n = self.nodes[id]
+    local def = x.skill_def(id)
+    local engine_locked = def.engine and not engine_ok
+    local visible = not (engine_locked and not show_engine)
+    local real = x.rank(id)
+    local r = self:view_rank(id)
+    local max = x.skill_rank_max(id)
+    local planned = self.planned[id] or 0
+    local ok, reason = self:can_plan(id)
+    local st
+    if planned > 0 then
+      st = STATE.plan
+    elseif real >= max then
+      st = STATE.max
+    elseif real > 0 then
+      st = STATE.learned
+    elseif on and (ok or reason == "points") then
+      st = STATE.open
+    else
+      st = STATE.locked
+    end
+    n.tile:SetTextureColor(argb(st.tile))
+    n.icon:SetTextureColor(argb(st.icon))
+    for i = 1, max do
+      local c = C_PIP_OFF
+      if i <= real then
+        c = C_PIP_ON
+      elseif i <= r then
+        c = C_PIP_PLAN
+      end
+      n.pips[i]:SetTextureColor(argb(c))
+    end
+    n.cost:TextControl():SetText(cost_text(id, r, max, reason))
+    -- the price when the step can be put; red when it cannot (the level, the points, a requirement, the engine)
+    local cc = C_GOLD
+    if not ok then
+      cc = r >= max and C_DIM or C_BAD
+    end
+    n.cost:TextControl():SetTextColor(argb(cc))
+    n.plus:Enable(on and ok == true)
+    n.minus:Enable(on and planned > 0)
+    for _, w in ipairs({n.tile, n.icon, n.hit, n.cost, n.plus, n.minus}) do
+      w:Show(visible)
+    end
+    for i = 1, max do
+      n.pips[i]:Show(visible)
+    end
+    n.visible = visible
+  end
+  for _, l in ipairs(self.links) do
+    local lit = self:view_rank(l.parent) >= l.rank
+    local c = argb(lit and C_LINE_ON or C_LINE_OFF)
+    local vis = self.nodes[l.child].visible and self.nodes[l.parent].visible
+    for _, part in ipairs(l.parts) do
+      part:SetTextureColor(c)
+      part:Show(vis)
+    end
+  end
+end
+
+-- The glow: the chosen skill, and the skills the shown one (under the cursor or chosen) requires
+function gwd_skills_wnd:refresh_marks()
+  local shown = self.hover or self.selected
+  local req = {}
+  if shown then
+    for _, r in ipairs(gwd_skills_xp.requires(shown)) do
+      req[r.id] = true
+    end
+  end
+  for id, n in pairs(self.nodes) do
+    if id == self.selected then
+      n.glow:SetTextureColor(argb(C_GLOW_SEL))
+      n.glow:Show(n.visible ~= false)
+    elseif req[id] then
+      n.glow:SetTextureColor(argb(C_GLOW_REQ))
+      n.glow:Show(n.visible ~= false)
+    else
+      n.glow:Show(false)
+    end
+  end
+end
+
+-- The description of the skill under the cursor (or the chosen one): what it gives, the perks, the requirements, the state
+function gwd_skills_wnd:refresh_detail()
+  local x = gwd_skills_xp
+  local id = self.hover or self.selected
+  if not id then
+    self.dname:TextControl():SetText("")
+    self.dtext:TextControl():SetText("")
+    return
+  end
+  local def = x.skill_def(id)
+  local real = x.rank(id)
+  local r = self:view_rank(id)
+  local max = x.skill_rank_max(id)
+  if def.capstone then
+    local st = real >= max and tr("st_gwd_skills_perk_open") or tr("st_gwd_skills_perk_closed")
+    self.dname:TextControl():SetText(strformat(tr("st_gwd_skills_detail_cap"), skill_name(id), st))
+  else
+    self.dname:TextControl():SetText(strformat(tr("st_gwd_skills_detail_name"), skill_name(id), real, max))
+  end
+
+  local lines = {fmt_skill(tr("st_gwd_skills_skill_" .. id .. "_desc"), id)}
+  if not def.capstone then
+    local p3 = r >= 3 and tr("st_gwd_skills_perk_open") or tr("st_gwd_skills_perk_closed")
+    local p5 = r >= 5 and tr("st_gwd_skills_perk_open") or tr("st_gwd_skills_perk_closed")
+    lines[#lines + 1] = strformat(tr("st_gwd_skills_perk3"), p3, fmt_skill(tr("st_gwd_skills_skill_" .. id .. "_perk3"), id))
+    lines[#lines + 1] = strformat(tr("st_gwd_skills_perk5"), p5, fmt_skill(tr("st_gwd_skills_skill_" .. id .. "_perk5"), id))
+  end
+  local reqs = x.requires(id)
+  if #reqs > 0 then
+    local parts = {}
+    local all_met = true
+    for _, q in ipairs(reqs) do
+      local met = self:view_rank(q.id) >= q.rank
+      all_met = all_met and met
+      parts[#parts + 1] = (met and TC_OK or TC_BAD) .. strformat(tr("st_gwd_skills_req_item"), skill_name(q.id), q.rank) ..
+        TC_DEF
+    end
+    local head = strformat(tr("st_gwd_skills_requires"), table.concat(parts, ", "))
+    lines[#lines + 1] = all_met and head or (TC_BAD .. head .. TC_DEF)
+  end
+
+  local planned = self.planned[id] or 0
+  if planned > 0 then
+    lines[#lines + 1] = strformat(tr("st_gwd_skills_planned"), planned)
+  end
+  -- everything that stops the next step (a requirement, the level, the points, the engine, a refused "-") is red
+  local function bad(text)
+    lines[#lines + 1] = TC_BAD .. text .. TC_DEF
+  end
+  if self.msg then
+    bad(self.msg)
+  elseif not x.enabled() then
+    bad(tr("st_gwd_skills_off"))
+  elseif r >= max then
+    if planned == 0 then
+      lines[#lines + 1] = tr("st_gwd_skills_rank_max")
+    end
+  else
+    local ok, reason = self:can_plan(id)
+    if ok then
+      lines[#lines + 1] = strformat(tr("st_gwd_skills_next_cost"), x.skill_cost(id, r + 1))
+    elseif reason == "engine" then
+      bad(tr("st_gwd_skills_need_engine"))
+    elseif reason == "level" then
+      local d = x.data()
+      bad(strformat(tr("st_gwd_skills_locked_level"), x.skill_min_level(id, r + 1), d and d.level or 1))
+    elseif reason == "requires" then
+      bad(tr("st_gwd_skills_locked_requires"))
+    else
+      bad(strformat(tr("st_gwd_skills_no_points"), x.skill_cost(id, r + 1)))
+    end
+  end
+  self.dtext:TextControl():SetText(table.concat(lines, "\n"))
+end
+
+function gwd_skills_wnd:refresh()
+  self:update_view()
+  self:refresh_header()
+  self:refresh_nodes()
+  self:refresh_marks()
+  self:refresh_detail()
+  self.btn_apply:Enable(#self.plan > 0)
+  self.btn_clear:Enable(#self.plan > 0)
+end
+
+-- Closes by itself when the actor is gone or dead (a dialog / the main menu took the input); animates the big buttons
+function gwd_skills_wnd:Update()
+  CUIScriptWnd.Update(self)
+  if wnd ~= self then
+    return
+  end
+  if not (db.actor and db.actor:alive()) then
+    close()
+    return
+  end
+  utils.update_menu_button_effects(self.menu_buttons)
+end
+
+function gwd_skills_wnd:OnKeyboard(dik, action)
+  CUIScriptWnd.OnKeyboard(self, dik, action)
+  if action == ui_events.WINDOW_KEY_PRESSED then
+    -- Esc or the key of the window (the current bind of the group of keys) closes it: while the dialog is open it takes all
+    -- the input, so the key of the addon never reaches its own handler
+    if dik == DIK_keys.DIK_ESCAPE or (addons.key_is(KEY_ACTION, dik) and time_global() >= key_close_after) then
+      close()
+    end
+  end
+  return true
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- Open / close
+------------------------------------------------------------------------------------------------------------------------
+
+function is_open()
+  return wnd ~= nil
+end
+
+-- Shows the window (the key of the addon). Nothing if the addon is off, the actor is dead or another window has the input
+function open()
+  if wnd then
+    return false
+  end
+  if not (db.actor and db.actor:alive()) then
+    return false
+  end
+  if not gwd_skills_xp.enabled() then
+    SetHudMsg(tr("st_gwd_skills_off"), 3)
+    return false
+  end
+  local mir = level.main_input_receiver()
+  if mir then
+    return false
+  end
+  wnd = gwd_skills_wnd()
+  wnd:ShowDialog(true)
+  -- the same press of the key that opened the window reaches it too (the engine gives the press to the dialog that was
+  -- just shown): the key of the window does not close it for a moment
+  key_close_after = time_global() + KEY_CLOSE_GUARD_MS
+  log("open")
+  return true
+end
+
+function close()
+  local w = wnd
+  if not w then
+    return
+  end
+  wnd = nil
+  w:HideDialog()
+  log("close")
+end
+
+-- The data changed (xp, level, a rank, a reset): repaint the open window
+function on_data_changed()
+  if wnd then
+    wnd:refresh()
+  end
+end
+
+-- The key of the addon: a press opens, a press again closes (when the window does not take the key itself)
+function toggle()
+  if wnd then
+    close()
+  else
+    open()
+  end
+end
+
+function shutdown()
+  close()
+end

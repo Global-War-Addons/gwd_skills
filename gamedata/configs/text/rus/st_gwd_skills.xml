@@ -1,0 +1,459 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Strings of the gwd_skills addon (Russian). The same ids must be in text\rus and text\eng: there is no fallback to another language.
+  Options: ui_mm_<id of the option> (caption), ui_mm_<id>_hint (hint), the tab: ui_mm_gwd_skills.
+  Skill texts (st_gwd_skills_skill_<id>_desc / _perk3 / _perk5): {key} is a number of [skill_<id>] of
+  configs\gwd_skills\gwd_skills.ltx, {key%} - the same as a share in percent (0.08 -> 8%).
+-->
+<string_table>
+    <string id="ui_mm_gwd_skills">
+        <text>Навыки</text>
+    </string>
+    <string id="ui_mm_gwd_skills_enabled">
+        <text>Уровень игрока и навыки</text>
+    </string>
+    <string id="ui_mm_gwd_skills_enabled_hint">
+        <text>Опыт за убийства, находки, ремонт, задания, захват точек и допросы. С уровнем даются очки навыков. Окно навыков — клавиша из раздела «Управление» (по умолчанию K). Выключено по умолчанию.</text>
+    </string>
+    <string id="ui_mm_gwd_skills_xp_mult">
+        <text>Множитель опыта (%)</text>
+    </string>
+    <string id="ui_mm_gwd_skills_xp_mult_hint">
+        <text>Умножает весь получаемый опыт после антифарма.</text>
+    </string>
+    <string id="ui_mm_gwd_skills_notify_level">
+        <text>Новость о новом уровне</text>
+    </string>
+    <string id="ui_mm_gwd_skills_notify_level_hint">
+        <text>Показывать новость и звук при получении уровня.</text>
+    </string>
+    <string id="ui_mm_gwd_skills_notify_xp">
+        <text>Показывать «+N опыта»</text>
+    </string>
+    <string id="ui_mm_gwd_skills_notify_xp_hint">
+        <text>Всплывающая строка при каждом начислении опыта.</text>
+    </string>
+    <string id="ui_mm_gwd_skills_antifarm">
+        <text>Антифарм опыта</text>
+    </string>
+    <string id="ui_mm_gwd_skills_antifarm_hint">
+        <text>За однотипные цели подряд (одна группировка и ранг, один вид мутанта, один смарт) награда падает в течение игровых суток.</text>
+    </string>
+    <string id="ui_mm_gwd_skills_show_engine_skills">
+        <text>Показывать навыки новой версии игры</text>
+    </string>
+    <string id="ui_mm_gwd_skills_show_engine_skills_hint">
+        <text>На старой версии движка меткость, оружейник и скрытность показаны в окне с пометкой, очки в них вложить нельзя. Выключите, чтобы скрыть их совсем. На новой версии навыки обычные.</text>
+    </string>
+    <string id="st_gwd_skills_key_group">
+        <text>Навыки</text>
+    </string>
+    <string id="st_gwd_skills_key_open">
+        <text>Окно навыков</text>
+    </string>
+    <string id="st_gwd_skills_cmd_xp_help">
+        <text>gwd_skills_xp &lt;число&gt; — начислить опыт навыков (для проверки)</text>
+    </string>
+    <string id="st_gwd_skills_cmd_info_help">
+        <text>gwd_skills_info — записать в лог уровень, опыт и навыки</text>
+    </string>
+    <string id="st_gwd_skills_cmd_bad_arg">
+        <text>Нужно число: gwd_skills_xp 500</text>
+    </string>
+    <string id="st_gwd_skills_title">
+        <text>Навыки</text>
+    </string>
+    <string id="st_gwd_skills_close">
+        <text>Закрыть</text>
+    </string>
+    <string id="st_gwd_skills_hint_reset">
+        <text>Сбросить навыки можно только у лидера своей группировки, за деньги.</text>
+    </string>
+    <string id="st_gwd_skills_off">
+        <text>Навыки выключены: включите их в настройках, вкладка «Навыки».</text>
+    </string>
+    <string id="st_gwd_skills_xp">
+        <text>%s / %s</text>
+    </string>
+    <string id="st_gwd_skills_xp_max">
+        <text>максимум</text>
+    </string>
+    <string id="st_gwd_skills_info">
+        <text>Уровень %s     Опыт: %s     Свободных очков: %s</text>
+    </string>
+    <string id="st_gwd_skills_rank_max_short">
+        <text>макс</text>
+    </string>
+    <string id="st_gwd_skills_lock_short">
+        <text>с ур.%s</text>
+    </string>
+    <string id="st_gwd_skills_detail_name">
+        <text>%s — ступень %s из %s</text>
+    </string>
+    <string id="st_gwd_skills_perk_open">
+        <text>открыт</text>
+    </string>
+    <string id="st_gwd_skills_perk_closed">
+        <text>закрыт</text>
+    </string>
+    <string id="st_gwd_skills_perk3">
+        <text>Перк 3-й ступени (%s): %s</text>
+    </string>
+    <string id="st_gwd_skills_perk5">
+        <text>Перк 5-й ступени (%s): %s</text>
+    </string>
+    <string id="st_gwd_skills_rank_max">
+        <text>Навык прокачан полностью.</text>
+    </string>
+    <string id="st_gwd_skills_next_cost">
+        <text>Следующая ступень стоит %s оч.</text>
+    </string>
+    <string id="st_gwd_skills_need_engine">
+        <text>Нужна новая версия игры: вложить очки нельзя.</text>
+    </string>
+    <string id="st_gwd_skills_locked_level">
+        <text>Следующая ступень откроется на %s-м уровне персонажа (сейчас %s-й).</text>
+    </string>
+    <string id="st_gwd_skills_no_points">
+        <text>Не хватает очков: нужно %s.</text>
+    </string>
+    <string id="st_gwd_skills_group_combat">
+        <text>Бой</text>
+    </string>
+    <string id="st_gwd_skills_group_body">
+        <text>Тело</text>
+    </string>
+    <string id="st_gwd_skills_group_survival">
+        <text>Выживание</text>
+    </string>
+    <string id="st_gwd_skills_group_craft">
+        <text>Ремесло</text>
+    </string>
+    <string id="st_gwd_skills_group_social">
+        <text>Общение</text>
+    </string>
+    <string id="st_gwd_skills_levelup_news">
+        <text>Новый уровень: %s. Свободных очков навыков: %s. Откройте окно навыков.</text>
+    </string>
+    <string id="st_gwd_skills_xp_popup">
+        <text>+%s опыта</text>
+    </string>
+    <string id="st_gwd_skills_loot_extra">
+        <text>Выживание: найдена ещё одна часть мутанта.</text>
+    </string>
+    <string id="st_gwd_skills_find_news">
+        <text>Чутьё сталкера: артефакт оказался в лучшем состоянии.</text>
+    </string>
+    <string id="st_gwd_skills_sniff_news">
+        <text>Чутьё сталкера: в тайнике нашлось ещё: %s.</text>
+    </string>
+    <string id="st_gwd_skills_reset_done_news">
+        <text>Навыки сброшены, очки возвращены.</text>
+    </string>
+    <string id="st_gwd_skills_dialog_reset_ask">
+        <text>Хочу пересмотреть свои навыки.</text>
+    </string>
+    <string id="st_gwd_skills_dialog_price">
+        <text>Цена сброса навыков: %s руб.</text>
+    </string>
+    <string id="st_gwd_skills_dialog_reset_quote">
+        <text>Переучить тебя можно. Это стоит денег, цена в сообщении выше. Согласен?</text>
+    </string>
+    <string id="st_gwd_skills_dialog_reset_money">
+        <text>Цену ты слышал. Приходи, когда соберёшь нужную сумму.</text>
+    </string>
+    <string id="st_gwd_skills_dialog_reset_unknown">
+        <text>Не сейчас. Приходи позже.</text>
+    </string>
+    <string id="st_gwd_skills_dialog_reset_confirm">
+        <text>Согласен. Вот деньги.</text>
+    </string>
+    <string id="st_gwd_skills_dialog_reset_cancel">
+        <text>Я передумал.</text>
+    </string>
+    <string id="st_gwd_skills_dialog_reset_ok">
+        <text>Договорились. Забудь старое и осваивай заново.</text>
+    </string>
+    <string id="st_gwd_skills_src_kill_npc">
+        <text>Убийство противника</text>
+    </string>
+    <string id="st_gwd_skills_src_kill_mutant">
+        <text>Убийство мутанта</text>
+    </string>
+    <string id="st_gwd_skills_src_artefact">
+        <text>Первая находка артефакта</text>
+    </string>
+    <string id="st_gwd_skills_src_stash">
+        <text>Найденный тайник</text>
+    </string>
+    <string id="st_gwd_skills_src_capture">
+        <text>Захват точки</text>
+    </string>
+    <string id="st_gwd_skills_src_owner">
+        <text>Точка стала вашей</text>
+    </string>
+    <string id="st_gwd_skills_src_repair">
+        <text>Ремонт</text>
+    </string>
+    <string id="st_gwd_skills_src_task">
+        <text>Выполненное задание</text>
+    </string>
+    <string id="st_gwd_skills_src_interrogate_recruit">
+        <text>Вербовка пленного</text>
+    </string>
+    <string id="st_gwd_skills_src_interrogate_ransom">
+        <text>Выкуп за пленного</text>
+    </string>
+    <string id="st_gwd_skills_src_patch">
+        <text>Сдача нашивок</text>
+    </string>
+    <string id="st_gwd_skills_skill_marksman_name">
+        <text>Меткость</text>
+    </string>
+    <string id="st_gwd_skills_skill_marksman_desc">
+        <text>Разброс оружия меньше на {disp_per_rank%}, отдача меньше на {recoil_per_rank%} за ступень.</text>
+    </string>
+    <string id="st_gwd_skills_skill_marksman_perk3">
+        <text>«Твёрдая рука»: в приседе разброс ещё на {perk3_crouch%} меньше.</text>
+    </string>
+    <string id="st_gwd_skills_skill_marksman_perk5">
+        <text>«Снайпер»: урон огнестрела в голову +{perk5_head%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_melee_name">
+        <text>Холодное оружие</text>
+    </string>
+    <string id="st_gwd_skills_skill_melee_desc">
+        <text>Урон ножом +{per_rank%} за ступень.</text>
+    </string>
+    <string id="st_gwd_skills_skill_melee_perk3">
+        <text>«Удар в спину»: урон ×{perk3_mult}, если бьёте цель сзади.</text>
+    </string>
+    <string id="st_gwd_skills_skill_melee_perk5">
+        <text>«Охотник»: урон ножом по мутантам ещё +{perk5_mutant%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_demolitions_name">
+        <text>Подрывник</text>
+    </string>
+    <string id="st_gwd_skills_skill_demolitions_desc">
+        <text>Урон ваших взрывов по другим +{per_rank%} за ступень, свой взрыв по вам слабее на {self_per_rank%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_demolitions_perk3">
+        <text>Урон от любых взрывов −{perk3_cut%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_demolitions_perk5">
+        <text>«Сапёр»: урон ваших взрывов ещё +{perk5%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_gunsmith_name">
+        <text>Оружейник</text>
+    </string>
+    <string id="st_gwd_skills_skill_gunsmith_desc">
+        <text>Перезарядка быстрее на {reload_per_rank%} и смена оружия быстрее на {draw_per_rank%} за ступень.</text>
+    </string>
+    <string id="st_gwd_skills_skill_gunsmith_perk3">
+        <text>Ремкомплекты оружия чинят на {perk3_repair%} лучше.</text>
+    </string>
+    <string id="st_gwd_skills_skill_gunsmith_perk5">
+        <text>«Механик-оружейник»: перезарядка ещё на {perk5_reload%} быстрее.</text>
+    </string>
+    <string id="st_gwd_skills_skill_strength_name">
+        <text>Сила</text>
+    </string>
+    <string id="st_gwd_skills_skill_strength_desc">
+        <text>Переносимый вес и вес без замедления +{kg_per_rank} кг за ступень.</text>
+    </string>
+    <string id="st_gwd_skills_skill_strength_perk3">
+        <text>Ещё +{perk3_kg} кг.</text>
+    </string>
+    <string id="st_gwd_skills_skill_strength_perk5">
+        <text>Урон в ближнем бою +{perk5_melee%} (складывается с навыком «Холодное оружие»).</text>
+    </string>
+    <string id="st_gwd_skills_skill_endurance_name">
+        <text>Выносливость</text>
+    </string>
+    <string id="st_gwd_skills_skill_endurance_desc">
+        <text>Восстановление выносливости +{per_rank%} от базового за ступень.</text>
+    </string>
+    <string id="st_gwd_skills_skill_endurance_perk3">
+        <text>«Второе дыхание»: когда выносливость ниже {perk3_below%}, сразу возвращается {perk3_gain%} (не чаще раза в {perk3_cd_min} мин игры).</text>
+    </string>
+    <string id="st_gwd_skills_skill_endurance_perk5">
+        <text>«Адреналин»: убийство полностью восстанавливает выносливость.</text>
+    </string>
+    <string id="st_gwd_skills_skill_athletics_name">
+        <text>Атлетика</text>
+    </string>
+    <string id="st_gwd_skills_skill_athletics_desc">
+        <text>Бег быстрее на {run_per_rank%}, спринт на {sprint_per_rank%} за ступень.</text>
+    </string>
+    <string id="st_gwd_skills_skill_athletics_perk3">
+        <text>Прыжок выше: +{perk3_jump%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_athletics_perk5">
+        <text>Урон от падения −{perk5_fall%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_toughness_name">
+        <text>Стойкость</text>
+    </string>
+    <string id="st_gwd_skills_skill_toughness_desc">
+        <text>Входящий урон от пуль, ран и ударов −{per_rank%} за ступень.</text>
+    </string>
+    <string id="st_gwd_skills_skill_toughness_perk3">
+        <text>Кровотечение заживает быстрее.</text>
+    </string>
+    <string id="st_gwd_skills_skill_toughness_perk5">
+        <text>С шансом {perk5_chance%} сильный удар (больше {perk5_threshold%} силы) ослабляется до ×{perk5_mult}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_survival_name">
+        <text>Выживание</text>
+    </string>
+    <string id="st_gwd_skills_skill_survival_desc">
+        <text>Голод слабее на {hunger_per_rank%} за ступень, радиация выводится быстрее.</text>
+    </string>
+    <string id="st_gwd_skills_skill_survival_perk3">
+        <text>Разделка: с шансом {perk3_chance%} из мутанта выходит ещё одна часть.</text>
+    </string>
+    <string id="st_gwd_skills_skill_survival_perk5">
+        <text>Входящая радиация −{perk5_rad%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_medic_name">
+        <text>Медик</text>
+    </string>
+    <string id="st_gwd_skills_skill_medic_desc">
+        <text>Аптечки и бинты лечат на {per_rank%} сильнее за ступень.</text>
+    </string>
+    <string id="st_gwd_skills_skill_medic_perk3">
+        <text>Здоровье понемногу восстанавливается само.</text>
+    </string>
+    <string id="st_gwd_skills_skill_medic_perk5">
+        <text>«Полевой хирург»: аптечка лечит и компаньонов в радиусе {perk5_radius} м (+{perk5_companion%} здоровья).</text>
+    </string>
+    <string id="st_gwd_skills_skill_sense_name">
+        <text>Чутьё сталкера</text>
+    </string>
+    <string id="st_gwd_skills_skill_sense_desc">
+        <text>Артефакты на поясе деградируют на {degrade_per_rank%} медленнее, урон аномалий −{anomaly_per_rank%} за ступень.</text>
+    </string>
+    <string id="st_gwd_skills_skill_sense_perk3">
+        <text>«Находка»: при первом подборе артефакта шанс {perk3_chance%} улучшить его состояние на {perk3_cond%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_sense_perk5">
+        <text>«Нюх»: при вскрытии тайника шанс {perk5_chance%} найти ещё один предмет.</text>
+    </string>
+    <string id="st_gwd_skills_skill_mechanic_name">
+        <text>Механик</text>
+    </string>
+    <string id="st_gwd_skills_skill_mechanic_desc">
+        <text>Ремонт даёт ещё +{repair_per_rank%} к состоянию за ступень.</text>
+    </string>
+    <string id="st_gwd_skills_skill_mechanic_perk3">
+        <text>Бонус к состоянию после ремонта ×{perk3_repair_mult}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_mechanic_perk5">
+        <text>Бонус к состоянию после ремонта ×{perk5_repair_mult} (вместо перка 3-й ступени).</text>
+    </string>
+    <string id="st_gwd_skills_skill_trade_name">
+        <text>Торговля</text>
+    </string>
+    <string id="st_gwd_skills_skill_trade_desc">
+        <text>Покупка дешевле на {buy_per_rank%}, продажа дороже на {sell_per_rank%} за ступень.</text>
+    </string>
+    <string id="st_gwd_skills_skill_trade_perk3">
+        <text>Нашивки группировок приносят на {perk3_patches%} больше денег (если установлен gwd_patches).</text>
+    </string>
+    <string id="st_gwd_skills_skill_trade_perk5">
+        <text>У торговцев своей группировки покупка ещё дешевле на {perk5_own_trader%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_leadership_name">
+        <text>Лидерство</text>
+    </string>
+    <string id="st_gwd_skills_skill_leadership_desc">
+        <text>Компаньоны получают на {per_rank%} меньше урона за ступень.</text>
+    </string>
+    <string id="st_gwd_skills_skill_leadership_perk3">
+        <text>+{perk3_seats} место в отряде.</text>
+    </string>
+    <string id="st_gwd_skills_skill_leadership_perk5">
+        <text>Ещё +{perk5_seats} место в отряде. Скидка на найм отрядов появится в следующих версиях.</text>
+    </string>
+    <string id="st_gwd_skills_skill_diplomacy_name">
+        <text>Дипломатия</text>
+    </string>
+    <string id="st_gwd_skills_skill_diplomacy_desc">
+        <text>Репутация у группировок растёт на {up_per_rank%} быстрее и падает на {down_per_rank%} медленнее за ступень.</text>
+    </string>
+    <string id="st_gwd_skills_skill_diplomacy_perk3">
+        <text>Вербовка пленных: +{perk3_recruit%} к шансу (нужен gwd_prisoners).</text>
+    </string>
+    <string id="st_gwd_skills_skill_diplomacy_perk5">
+        <text>Штраф за мародёрство −{perk5_lootfine%} (нужен gwd_loot_claim).</text>
+    </string>
+    <string id="st_gwd_skills_skill_stealth_name">
+        <text>Скрытность</text>
+    </string>
+    <string id="st_gwd_skills_skill_stealth_desc">
+        <text>Вас хуже замечают ({vis_per_rank%} за ступень) и слышат (шаги и предметы, {noise_per_rank%} за ступень).</text>
+    </string>
+    <string id="st_gwd_skills_skill_stealth_perk3">
+        <text>В приседе вас замечают ещё на {perk3_crouch%} хуже.</text>
+    </string>
+    <string id="st_gwd_skills_skill_stealth_perk5">
+        <text>Свидетели мародёрства видят на {perk5_witness%} ближе (нужен gwd_loot_claim).</text>
+    </string>
+    <string id="st_gwd_skills_apply">
+        <text>Применить</text>
+    </string>
+    <string id="st_gwd_skills_clear">
+        <text>Сбросить выбор</text>
+    </string>
+    <string id="st_gwd_skills_info_plan">
+        <text>Уровень %s     Опыт: %s     Свободные очки: %s (в плане: %s)</text>
+    </string>
+    <string id="st_gwd_skills_detail_cap">
+        <text>%s — мастерство (%s)</text>
+    </string>
+    <string id="st_gwd_skills_req_item">
+        <text>%s %s</text>
+    </string>
+    <string id="st_gwd_skills_requires">
+        <text>Требуется: %s</text>
+    </string>
+    <string id="st_gwd_skills_planned">
+        <text>В плане: +%s. Нажмите «Применить», чтобы изучить.</text>
+    </string>
+    <string id="st_gwd_skills_minus_blocked">
+        <text>Нельзя убрать: этот шаг нужен другому навыку в плане.</text>
+    </string>
+    <string id="st_gwd_skills_locked_requires">
+        <text>Сначала выполните требования.</text>
+    </string>
+    <string id="st_gwd_skills_skill_veteran_name">
+        <text>Ветеран</text>
+    </string>
+    <string id="st_gwd_skills_skill_veteran_desc">
+        <text>Когда здоровье ниже {low_hp%}, входящий урон меньше на {low_hp_cut%}. Урон из огнестрельного оружия выше на {fire_dmg%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_ghost_name">
+        <text>Призрак</text>
+    </string>
+    <string id="st_gwd_skills_skill_ghost_desc">
+        <text>Удар ножом по цели, которая вас не видит, сильнее на {unseen_melee%}. Спринт быстрее на {sprint%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_surgeon_name">
+        <text>Полевой хирург</text>
+    </string>
+    <string id="st_gwd_skills_skill_surgeon_desc">
+        <text>Медикаменты лечат ещё на {heal%} больше и останавливают кровотечение.</text>
+    </string>
+    <string id="st_gwd_skills_skill_jack_name">
+        <text>Мастер на все руки</text>
+    </string>
+    <string id="st_gwd_skills_skill_jack_desc">
+        <text>Ремонт даёт ещё {repair%} состояния. Покупка дешевле на {buy%}, продажа дороже на {sell%}.</text>
+    </string>
+    <string id="st_gwd_skills_skill_commander_name">
+        <text>Командир</text>
+    </string>
+    <string id="st_gwd_skills_skill_commander_desc">
+        <text>Спутники получают ещё на {companion%} меньше урона. Ещё {seats} место в отряде.</text>
+    </string>
+</string_table>

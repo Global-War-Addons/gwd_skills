@@ -1,0 +1,90 @@
+-- gwd_skills_dialog - the conditions and the actions of the dialog "reset the skills" (configs\gameplay\gwd_skills_dialogs.xml).
+--
+-- The phrase of the player is shown only to the LEADER of the OWN faction (spec 0.4 item 12): the NPC has the role "leader",
+-- his faction is the faction of the player, the leader of the faction is alive and enabled (utils.faction_has_npc_leader:
+-- no record of a leader, a dead leader, the leaders off at the start of the game, the player as the leader himself = false)
+-- and at least one point is spent. No such leader - no phrase, the reset is not possible.
+-- The action of phrase 0 (on_ask) counts the price and keeps it in a draft; the NPC answers by the preconditions r_*; the
+-- player confirms (pay): the money is taken, the points come back, the effects are applied again. The level and the
+-- experience stay. The draft is only for the talk, it is not saved.
+
+local draft = nil -- {npc_id, price}
+
+local function npc_of(a, b)
+  return dialogs.who_is_npc(a, b)
+end
+
+-- The draft of this NPC or nil
+local function current(a, b)
+  local npc = npc_of(a, b)
+  if draft and npc and draft.npc_id == npc:id() then
+    return draft
+  end
+  return nil
+end
+
+function can_offer(a, b)
+  if not gwd_skills_xp.enabled() then
+    return false
+  end
+  local npc = npc_of(a, b)
+  if not npc or utils.npc_faction_role(npc) ~= "leader" then
+    return false
+  end
+  if npc:character_community() ~= utils.actor_base_faction() or not utils.faction_has_npc_leader() then
+    return false
+  end
+  local d = gwd_skills_xp.data()
+  return d ~= nil and gwd_skills_xp.spent_points(d) > 0
+end
+
+-- The action of phrase 0: the price of the reset now
+function on_ask(a, b)
+  draft = nil
+  local npc = npc_of(a, b)
+  if not npc then
+    return
+  end
+  draft = {npc_id = npc:id(), price = gwd_skills_xp.reset_price()}
+  db.actor:give_talk_message2(game.translate_string("st_gwd_skills_title"),
+    strformat(game.translate_string("st_gwd_skills_dialog_price"), draft.price), "ui_inGame2_Dengi_otdani",
+    "iconed_answer_item")
+end
+
+-- Preconditions of the answers of the leader: enough money / not enough / no draft (the fallback is mandatory:
+-- without an available phrase the engine fails with "No available phrase to say")
+function r_ok(a, b)
+  local d = current(a, b)
+  return d ~= nil and db.actor:money() >= d.price
+end
+
+function r_money(a, b)
+  local d = current(a, b)
+  return d ~= nil and db.actor:money() < d.price
+end
+
+function r_unknown(a, b)
+  return current(a, b) == nil
+end
+
+-- The action of the confirmation: pay and reset
+function pay(a, b)
+  local d = current(a, b)
+  draft = nil
+  if not d or db.actor:money() < d.price then
+    return
+  end
+  db.actor:give_money(-d.price)
+  news_manager.relocate_money(db.actor, "out", d.price)
+  if gwd_skills_xp.reset_skills() then
+    gwd_skills_xp.notify("st_gwd_skills_reset_done_news")
+  end
+end
+
+function cancel(a, b)
+  draft = nil
+end
+
+function on_unload()
+  draft = nil
+end

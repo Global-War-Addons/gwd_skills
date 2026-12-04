@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- XMLOverride patch of gameplay\info_portions.xml of the gwd_skills addon: the dialog "reset the skills" goes into the
+     info portion global_dialogs (its dialogs are available with any NPC; who and when is decided by the precondition of the
+     dialog gwd_skills_dialog.can_offer: only the leader of the own faction). The player gets the portion at the first update;
+     the list of its dialogs is read at every talk - it works with old saves too. -->
+<game_information_portions>
+  <info_portion id="global_dialogs">
+    <dialog override="add">gwd_skills_reset</dialog>
+  </info_portion>
+</game_information_portions>

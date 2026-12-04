@@ -1,0 +1,188 @@
+-- gwd_skills_engine - the skills that need the new engine (queue 2 of the addon): marksman (dispersion, recoil),
+-- gunsmith (reload and draw speed), stealth (visibility, noise). They are multipliers of the actor that exist only in a
+-- game build with the export db.actor:set_actor_factor / get_actor_factor.
+--
+-- THIS MODULE IS THE ONLY OWNER of the six factors: it multiplies the contributions of all the skills and perks and sends
+-- the ABSOLUTE result to the engine (the engine keeps 1 by default and clamps a value to 0.1..3; it resets all of them to 1
+-- on every load of the actor and never saves them). The result is put:
+--   * in actor_on_first_update (on_actor_spawn -> gwd_skills_effects.refresh), on a change of a rank, on a reset of the skills,
+--     on a change of an option (all of them come through gwd_skills_effects.refresh -> refresh() here);
+--   * on a change of the stance of the player (crouch): gwd_skills_effects.on_update calls tick() every 250 ms, the factor is
+--     sent only when the state really changed;
+--   * 1 for all six when the addon is switched off by the option and in on_unload (shutdown()).
+--
+-- The Lua-only parts of the skills of this queue (the head damage of the marksman, the weapon repair of the gunsmith, the
+-- witnesses of looting of the stealth) are in gwd_skills_effects (VALUES marksman_head, gunsmith_repair, stealth_witness).
+-- On a game build without the export can_use() is false: the window shows the skills with the note "needs a new version of
+-- the game", no point can be put in them, and nothing here touches the actor.
+-- Logs: utils.debug, lines start with [addon:gwd_skills].
+
+-- The names of the factors of the engine (see the API of the engine)
+local NAMES = {"dispersion", "recoil", "reload_speed", "draw_speed", "visibility", "noise"}
+
+-- mcCrouch of the engine (actor_defs.h: 1 << 4); the state of the actor is level.get_actor_body_state()
+local MC_CROUCH = 16
+
+local FACTOR_MIN = 0.1
+local FACTOR_MAX = 3
+
+local last = {} -- name -> the value sent to the engine now (cleared on a spawn: the engine has 1 again)
+local crouching = false
+
+local function log(fmt, ...)
+  utils.debug("[addon:gwd_skills] engine: " .. fmt, ...)
+end
+
+-- Does this game build have the export of the actor factors. No pcall (forbidden by the rules): the missing method of
+-- a luabind class is read as nil (to be checked in the game, see the test plan)
+function available()
+  return db.actor ~= nil and db.actor.set_actor_factor ~= nil
+end
+
+-- Can points be put in the skills of the engine now
+function can_use()
+  return available()
+end
+
+-- The note of the window for a skill of the engine: a string id, or nil when it is usable
+function note_id()
+  if can_use() then
+    return nil
+  end
+  return "st_gwd_skills_need_engine"
+end
+
+-- Is the actor crouching now (a bit of the state of the engine; no bit library: floor / mod)
+local function read_crouch()
+  if level == nil or level.get_actor_body_state == nil then
+    return false
+  end
+  local st = level.get_actor_body_state()
+  return type(st) == "number" and math.floor(st / MC_CROUCH) % 2 == 1
+end
+
+local function clamp(v)
+  if v < FACTOR_MIN then
+    return FACTOR_MIN
+  elseif v > FACTOR_MAX then
+    return FACTOR_MAX
+  end
+  return v
+end
+
+-- The total of every factor for the given stance: {name = value}. All 1 when the addon is off / the engine is old
+function compute(crouch)
+  local f = {}
+  for _, n in ipairs(NAMES) do
+    f[n] = 1
+  end
+  if not (gwd_skills_xp.enabled() and can_use()) then
+    return f
+  end
+  local x = gwd_skills_xp
+  local function rank(id)
+    return x.rank(id)
+  end
+  -- marksman: per step less dispersion and recoil; perk 3: less dispersion crouching
+  local m = rank("marksman")
+  if m > 0 then
+    f.dispersion = f.dispersion * (1 - m * x.sk("marksman", "disp_per_rank", 0.04))
+    f.recoil = f.recoil * (1 - m * x.sk("marksman", "recoil_per_rank", 0.03))
+    if m >= 3 and crouch then
+      f.dispersion = f.dispersion * (1 - x.sk("marksman", "perk3_crouch", 0.1))
+    end
+  end
+  -- gunsmith: per step faster reload and weapon change; perk 5: reload even faster
+  local g = rank("gunsmith")
+  if g > 0 then
+    f.reload_speed = f.reload_speed * (1 + g * x.sk("gunsmith", "reload_per_rank", 0.05))
+    f.draw_speed = f.draw_speed * (1 + g * x.sk("gunsmith", "draw_per_rank", 0.06))
+    if g >= 5 then
+      f.reload_speed = f.reload_speed * (1 + x.sk("gunsmith", "perk5_reload", 0.2))
+    end
+  end
+  -- stealth: per step less visibility and noise; perk 3: less visibility crouching
+  local s = rank("stealth")
+  if s > 0 then
+    f.visibility = f.visibility * (1 - s * x.sk("stealth", "vis_per_rank", 0.05))
+    f.noise = f.noise * (1 - s * x.sk("stealth", "noise_per_rank", 0.06))
+    if s >= 3 and crouch then
+      f.visibility = f.visibility * (1 - x.sk("stealth", "perk3_crouch", 0.15))
+    end
+  end
+  for _, n in ipairs(NAMES) do
+    f[n] = clamp(f[n])
+  end
+  return f
+end
+
+-- Sends the factors that differ from what the engine has now
+local function apply(f)
+  local a = db.actor
+  if not (a and a.set_actor_factor ~= nil) then
+    return
+  end
+  for _, n in ipairs(NAMES) do
+    local v = f[n]
+    local old = last[n] or 1
+    if math.abs(v - old) > 1e-6 then
+      a:set_actor_factor(n, v)
+      log("factor %s = %.3f", n, v)
+    end
+    last[n] = v
+  end
+end
+
+-- Puts the factors by the current ranks and the stance (the end of gwd_skills_effects.refresh)
+function refresh()
+  if not available() then
+    return
+  end
+  crouching = read_crouch()
+  apply(compute(crouching))
+end
+
+-- Does the periodic tick need to watch the stance (a perk of a crouch bonus is open)
+function needs_tick()
+  if not (can_use() and gwd_skills_xp.enabled()) then
+    return false
+  end
+  return gwd_skills_xp.rank("marksman") >= 3 or gwd_skills_xp.rank("stealth") >= 3
+end
+
+-- Called by the periodic tick (250 ms): the factors are sent only when the stance changed
+function tick()
+  if not needs_tick() then
+    return
+  end
+  local c = read_crouch()
+  if c ~= crouching then
+    crouching = c
+    apply(compute(c))
+  end
+end
+
+-- A new actor (a load, a level change): the engine has reset all the factors to 1, our memory of them is wrong now
+function on_actor_spawn()
+  last = {}
+  crouching = false
+end
+
+-- The actor is gone together with its factors
+function on_actor_gone()
+  last = {}
+  crouching = false
+end
+
+-- on_unload / addon_reload: give the factors back (all six = 1)
+function shutdown()
+  if available() then
+    local ones = {}
+    for _, n in ipairs(NAMES) do
+      ones[n] = 1
+    end
+    apply(ones)
+  end
+  last = {}
+  crouching = false
+end
